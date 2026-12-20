@@ -673,4 +673,9 @@ if (require.main === module) {
   start();
 }
 
-module.exports = { start, firstRun, ensureInitialized, handleRequest };
+handleRequest.start = start;
+handleRequest.firstRun = firstRun;
+handleRequest.ensureInitialized = ensureInitialized;
+handleRequest.handleRequest = handleRequest;
+
+module.exports = handleRequest;

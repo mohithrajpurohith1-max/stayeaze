@@ -21,3 +21,5 @@ ui-debug.log
 # Local backups
 *.backup
 *.bak
+.vercel
+.env*
