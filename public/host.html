@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>StayEaze · Host</title>
+  <link rel="icon" href="/assets/favicon.svg">
+  <link rel="stylesheet" href="/fonts/font.css">
+  <link rel="stylesheet" href="/css/base.css">
+  <link rel="stylesheet" href="/css/panel.css">
+  <link rel="stylesheet" href="/css/host.css">
+</head>
+<body>
+  <div class="progress" aria-hidden="true"></div>
+  <header class="bar-top" id="bar">
+    <div class="wrap bar-row">
+      <a class="brand" href="/host"><span class="mark" aria-hidden="true"></span>StayEaze <span class="role">Host</span></a>
+      <span class="spacer"></span>
+      <span class="live-dot off" id="live">Live</span>
+      <a class="link" href="/">Guest site</a>
+      <div class="acct" id="acct"></div>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <section class="page-head">
+      <div>
+        <h1 id="hello">Your homestays</h1>
+        <p>Answer requests and keep your listings up to date. Guests hear back on WhatsApp right away.</p>
+      </div>
+      <button class="btn accent lg" type="button" id="addStay">Add a homestay</button>
+    </section>
+
+    <section class="stats">
+      <div class="stat hl" data-reveal style="--i:0"><span>Waiting for you</span><b id="sPending">0</b><small>requests to answer</small></div>
+      <div class="stat" data-reveal style="--i:1"><span>Accepted</span><b id="sAccepted">0</b><small>confirmed stays</small></div>
+      <div class="stat" data-reveal style="--i:2"><span>Homestays</span><b id="sStays">0</b><small id="sStaysSub">listed</small></div>
+      <div class="stat" data-reveal style="--i:3"><span>Booked value</span><b id="sValue">₹0</b><small>from accepted stays</small></div>
+    </section>
+
+    <div class="views seg-tabs big" role="tablist" id="views">
+      <span class="thumb" aria-hidden="true"></span>
+      <button role="tab" data-view="requests" aria-selected="true">Requests <span class="n" id="nPending">0</span></button>
+      <button role="tab" data-view="stays" aria-selected="false">My homestays</button>
+    </div>
+
+    <section id="viewRequests" class="view">
+      <div class="toolbar">
+        <div class="seg-tabs" role="tablist" id="tabs">
+          <span class="thumb" aria-hidden="true"></span>
+          <button role="tab" data-tab="pending" aria-selected="true">Waiting</button>
+          <button role="tab" data-tab="accepted" aria-selected="false">Accepted</button>
+          <button role="tab" data-tab="rejected" aria-selected="false">Declined</button>
+          <button role="tab" data-tab="all" aria-selected="false">All</button>
+        </div>
+      </div>
+      <div class="reqs" id="reqs" aria-live="polite"></div>
+    </section>
+
+    <section id="viewStays" class="view" hidden>
+      <div class="mystays" id="mystays"></div>
+    </section>
+  </main>
+
+  <!-- WhatsApp message preview -->
+  <div class="modal msg-modal" id="msgModal" hidden role="dialog" aria-modal="true" aria-label="WhatsApp message">
+    <div class="sheet">
+      <button class="icon-btn close" type="button" aria-label="Close"></button>
+      <div id="msgBody" style="display:contents"></div>
+    </div>
+  </div>
+
+  <!-- Add / edit homestay -->
+  <div class="modal editor-modal" id="editor" hidden role="dialog" aria-modal="true" aria-labelledby="edTitle">
+    <div class="sheet">
+      <button class="icon-btn close" type="button" aria-label="Close"></button>
+      <form id="stayForm" class="editor" novalidate>
+        <div class="ed-main">
+          <h2 id="edTitle">Add a homestay</h2>
+          <p class="muted ed-sub">Fields marked as private are only seen by you and the StayEaze admin team.</p>
+
+          <fieldset class="ed-sec">
+            <legend>Photos</legend>
+            <p class="muted small">Add up to 12. The first photo is the cover. Drag to reorder.</p>
+            <div class="field" data-f="images">
+              <div class="photos" id="photos"></div>
+              <label class="drop" id="drop">
+                <input type="file" id="fileIn" accept="image/jpeg,image/png,image/webp" multiple class="sr-only">
+                <span class="drop-in"><svg class="i" viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg><b>Drop photos here or browse</b><small>JPG, PNG or WebP. Large photos are resized for you.</small></span>
+              </label>
+            </div>
+          </fieldset>
+
+          <fieldset class="ed-sec">
+            <legend>The basics</legend>
+            <label class="field" data-f="title"><span>Homestay name</span><input class="input" name="title" maxlength="80" placeholder="e.g. Palm courtyard house near Panambur" required></label>
+            <div class="grid2">
+              <label class="field" data-f="category"><span>Kind of stay</span><select class="input" name="category" id="catSel"></select></label>
+              <label class="field" data-f="type"><span>Type of place</span><select class="input" name="type" id="typeSel"></select></label>
+            </div>
+            <label class="field" data-f="city"><span>Place</span><select class="input" name="city" id="citySel"></select></label>
+            <p class="muted small" id="catHint"></p>
+            <label class="field" data-f="about"><span>Description</span><textarea class="input" name="about" rows="4" maxlength="1500" placeholder="What makes it special, what's nearby, house rules"></textarea><span class="count muted" id="aboutCount">0 / 1500</span></label>
+          </fieldset>
+
+          <fieldset class="ed-sec">
+            <legend>Location</legend>
+            <label class="field" data-f="area"><span>Area or locality <em class="muted">(shown to guests)</em></span><input class="input" name="area" maxlength="60" placeholder="e.g. Kudle Beach"></label>
+            <label class="field" data-f="address"><span>Full address <em class="muted">(shared with guests only after you accept)</em></span><textarea class="input" name="address" rows="2" maxlength="240" placeholder="House name, street, landmark, town"></textarea></label>
+            <div class="grid2">
+              <label class="field" data-f="pincode"><span>PIN code</span><input class="input" name="pincode" maxlength="12" inputmode="numeric" placeholder="581326"></label>
+              <label class="field" data-f="mapUrl"><span>Google Maps link <em class="muted">(optional)</em></span><input class="input" name="mapUrl" type="url" placeholder="https://maps.app.goo.gl/…"></label>
+            </div>
+          </fieldset>
+
+          <fieldset class="ed-sec">
+            <legend>Price and space</legend>
+            <div class="grid4">
+              <label class="field" data-f="price"><span id="priceLbl">Price per night (₹)</span><input class="input" name="price" type="number" min="300" step="100" inputmode="numeric" placeholder="3500"></label>
+              <label class="field" data-f="guests"><span>Max guests</span><input class="input" name="guests" type="number" min="1" max="40" value="2"></label>
+              <label class="field" data-f="beds"><span>Bedrooms</span><input class="input" name="beds" type="number" min="0" max="30" value="1"></label>
+              <label class="field" data-f="baths"><span>Bathrooms</span><input class="input" name="baths" type="number" min="0" max="30" value="1"></label>
+            </div>
+          </fieldset>
+
+          <fieldset class="ed-sec">
+            <legend>Amenities</legend>
+            <div class="amen-chips" id="amenChips"></div>
+            <div class="amen-add"><input class="input" id="amenNew" maxlength="40" placeholder="Add something else, e.g. Bonfire area"><button class="btn ghost sm" type="button" id="amenAdd">Add</button></div>
+          </fieldset>
+
+          <fieldset class="ed-sec private">
+            <legend>Owner contact <span class="lock">Private</span></legend>
+            <p class="muted small">Only the StayEaze admin team sees this. Guests never see the owner's phone number.</p>
+            <div class="grid2">
+              <label class="field" data-f="ownerName"><span>Owner's name</span><input class="input" name="ownerName" maxlength="80" autocomplete="name"></label>
+              <label class="field" data-f="ownerPhone"><span>Owner's phone</span><input class="input" name="ownerPhone" type="tel" inputmode="tel" placeholder="+91 98765 43210"></label>
+            </div>
+          </fieldset>
+
+          <label class="switch-row"><input type="checkbox" name="active" id="activeIn" checked><span class="switch" aria-hidden="true"></span><span><b>Show to guests</b><small class="muted">Turn off to hide this homestay without deleting it.</small></span></label>
+        </div>
+
+        <aside class="ed-side">
+          <p class="muted small">How guests will see it</p>
+          <article class="preview card-pv" id="preview"></article>
+          <div class="form-err" id="edErr" hidden></div>
+          <button class="btn accent lg block" type="submit" id="saveBtn">Publish homestay</button>
+          <button class="btn ghost block" type="button" id="cancelEd">Cancel</button>
+        </aside>
+      </form>
+    </div>
+  </div>
+
+  <script type="module" src="/js/host.js"></script>
+</body>
+</html>

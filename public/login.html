@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>StayEaze · Log in</title>
+  <link rel="icon" href="/assets/favicon.svg">
+  <link rel="stylesheet" href="/fonts/font.css">
+  <link rel="stylesheet" href="/css/base.css">
+  <link rel="stylesheet" href="/css/login.css">
+</head>
+<body>
+  <main class="auth">
+    <section class="auth-art" aria-hidden="true">
+      <img src="https://images.unsplash.com/photo-1507525428034-b723cf961d3e?w=1600&q=75&auto=format&fit=crop" alt="">
+      <div class="art-copy">
+        <a class="brand light" href="/"><span class="mark"></span>StayEaze</a>
+        <p class="art-line" id="artLine">Homes by the sea, in the hills and in the city. Booked with a message.</p>
+      </div>
+    </section>
+
+    <section class="auth-side">
+      <a class="brand mobile-brand" href="/"><span class="mark" aria-hidden="true"></span>StayEaze</a>
+
+      <div class="auth-card" id="card">
+        <div class="seg-tabs" role="tablist" id="modeTabs">
+          <span class="thumb" aria-hidden="true"></span>
+          <button role="tab" data-mode="login" aria-selected="true">Log in</button>
+          <button role="tab" data-mode="signup" aria-selected="false" id="signupTab">Create account</button>
+        </div>
+
+        <div class="already" id="already" hidden></div>
+
+        <form id="loginForm" class="auth-form" novalidate>
+          <h1 id="loginTitle">Welcome back</h1>
+          <p class="muted" id="loginSub">Guests and admin log in here.</p>
+          <label class="field" data-f="phone"><span>Phone number</span><input class="input" name="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="+91 98765 43210" required></label>
+          <label class="field" data-f="password"><span>Password</span>
+            <span class="pw"><input class="input" name="password" type="password" autocomplete="current-password" required><button type="button" class="pw-toggle" aria-label="Show password">Show</button></span>
+          </label>
+          <div class="form-err" hidden></div>
+          <button class="btn lg block" type="submit">Log in</button>
+          <p class="switch" id="loginSwitch">New here? <button type="button" class="link-btn" data-go="signup">Create an account</button></p>
+          <p class="switch host-switch" id="hostSwitch">Own a homestay? <button type="button" class="link-btn" data-host="on">Host login</button></p>
+        </form>
+
+        <form id="signupForm" class="auth-form" novalidate hidden>
+          <h1 id="signupTitle">Create your account</h1>
+          <fieldset class="roles">
+            <legend class="sr-only">I want to</legend>
+            <label class="role"><input type="radio" name="role" value="guest" checked><span class="role-in"><b>Book stays</b><small>Request homes and get confirmations on WhatsApp</small></span></label>
+            <label class="role"><input type="radio" name="role" value="host"><span class="role-in"><b>List my homestay</b><small>Add your places, manage photos and answer requests</small></span></label>
+          </fieldset>
+          <label class="field" data-f="name"><span>Full name</span><input class="input" name="name" autocomplete="name" required></label>
+          <label class="field" data-f="phone"><span>WhatsApp number</span><input class="input" name="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="+91 98765 43210" required></label>
+          <label class="field" data-f="email"><span>Email <em class="muted">(optional)</em></span><input class="input" name="email" type="email" autocomplete="email"></label>
+          <label class="field" data-f="password"><span>Password</span>
+            <span class="pw"><input class="input" name="password" type="password" autocomplete="new-password" minlength="8" required><button type="button" class="pw-toggle" aria-label="Show password">Show</button></span>
+            <span class="hint muted">At least 8 characters.</span>
+          </label>
+          <p class="fine muted" id="hostNote" hidden>Your phone number is only shared with the StayEaze admin team, never with guests.</p>
+          <div class="form-err" hidden></div>
+          <button class="btn accent lg block" type="submit">Create account</button>
+          <p class="switch">Already have an account? <button type="button" class="link-btn" data-go="login">Log in</button></p>
+        </form>
+      </div>
+    </section>
+  </main>
+  <script type="module" src="/js/login.js"></script>
+</body>
+</html>

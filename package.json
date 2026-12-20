@@ -1,0 +1,12 @@
+{
+  "name": "stayeaze",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Stays booking site with guest, host and admin pages, live notifications and WhatsApp confirmations.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "reset": "node -e \"require('fs').rmSync('data/db.json',{force:true});console.log('Data cleared. Uploaded photos in public/uploads were kept.')\""
+  },
+  "engines": { "node": ">=18" }
+}

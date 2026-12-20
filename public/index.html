@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>StayEaze · Stays in Mangalore, Udupi, Gokarna, Bangalore, Goa and Dubai</title>
+  <meta name="description" content="Homestays, PGs, long-term rentals, villas and beach stays in six places. Request your dates and the host confirms on WhatsApp.">
+  <link rel="icon" href="/assets/favicon.svg">
+  <link rel="stylesheet" href="/fonts/font.css">
+  <link rel="stylesheet" href="/css/base.css">
+  <link rel="stylesheet" href="/css/guest.css">
+</head>
+<body>
+  <div class="progress" aria-hidden="true"></div>
+
+  <header class="top" id="top">
+    <div class="wrap top-row">
+      <a class="brand" href="/" aria-label="StayEaze home"><span class="mark" aria-hidden="true"></span>StayEaze</a>
+
+      <form class="search" id="search" role="search" autocomplete="off">
+        <button type="button" class="seg where" id="whereBtn" aria-expanded="false" aria-controls="wherePanel">
+          <span class="lbl">Where</span><span class="val" id="whereVal">Search destinations</span>
+        </button>
+        <label class="seg">
+          <span class="lbl">Check in</span><input type="date" id="qIn" class="val">
+        </label>
+        <label class="seg">
+          <span class="lbl">Check out</span><input type="date" id="qOut" class="val">
+        </label>
+        <div class="seg guests">
+          <span class="lbl">Guests</span>
+          <div class="stepper">
+            <button type="button" class="step" data-step="-1" aria-label="Fewer guests" data-ripple></button>
+            <output id="qGuests" class="val">1</output>
+            <button type="button" class="step" data-step="1" aria-label="More guests" data-ripple></button>
+          </div>
+        </div>
+        <button class="go" type="submit" aria-label="Search" data-ripple></button>
+
+        <div class="where-panel" id="wherePanel" hidden>
+          <div class="wp-head">
+            <h2>Where to?</h2>
+            <p class="muted">Tap a place to read about it. Tap it again to see every stay there.</p>
+          </div>
+          <ul class="wp-list" id="whereList"></ul>
+        </div>
+      </form>
+
+      <nav class="top-links">
+        <a href="#trips" class="trips-link" id="tripsLink">My trips <span class="count" id="tripsCount" hidden>0</span></a>
+        <div class="acct" id="acct"></div>
+      </nav>
+    </div>
+
+    <div class="cities-bar">
+      <div class="wrap">
+        <div class="chips" id="chips" role="tablist" aria-label="Filter by place">
+          <span class="chip-ink" aria-hidden="true"></span>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero wrap">
+      <div class="hero-copy">
+        <h1 id="heroTitle">Stays along the coast, and a little beyond.</h1>
+        <p class="lede" data-reveal style="--i:6">Homestays, PGs, monthly rentals and villas in six places we know well. Ask for your dates and the host confirms on WhatsApp.</p>
+        <div class="hero-cta" data-reveal style="--i:8">
+          <button class="btn lg" id="heroWhere" type="button">Choose a place</button>
+          <a class="btn lg ghost" href="#stays">Browse all stays</a>
+        </div>
+      </div>
+      <div class="hero-art" id="heroArt" aria-hidden="true"></div>
+    </section>
+
+    <section class="kinds" id="kinds">
+      <div class="wrap kinds-inner">
+        <div class="kinds-copy">
+          <div class="section-head" data-reveal>
+            <h2>Stay your way</h2>
+            <p class="muted">A weekend by the sea, a room near college or a flat for the next six months. Pick a kind of stay to see what's available.</p>
+          </div>
+          <ul class="kind-list" id="kindList"></ul>
+        </div>
+        <div class="kinds-art" id="kindsArt" aria-hidden="true" data-reveal="scale"></div>
+      </div>
+    </section>
+
+    <section class="stays wrap" id="stays">
+      <div class="stays-head">
+        <div>
+          <h2 id="staysTitle">All stays</h2>
+          <p class="muted" id="staysSub">Places to stay across six destinations</p>
+        </div>
+        <div class="sort">
+          <label class="sr-only" for="sort">Sort</label>
+          <select id="sort" class="input">
+            <option value="rec">Recommended</option>
+            <option value="low">Price: low to high</option>
+            <option value="high">Price: high to low</option>
+            <option value="rating">Top rated</option>
+          </select>
+        </div>
+      </div>
+      <div class="kind-pills" id="kindPills" role="tablist" aria-label="Filter by kind of stay"></div>
+      <div class="city-note" id="cityNote" hidden></div>
+      <div class="grid" id="grid"></div>
+    </section>
+
+    <section class="places wrap" id="places">
+      <div class="section-head" data-reveal>
+        <h2>Six places, six moods</h2>
+        <p class="muted">From temple towns to a desert skyline. Pick one to see what's there.</p>
+      </div>
+      <div class="bento" id="bento"></div>
+    </section>
+
+    <section class="how" id="how">
+      <div class="wrap how-inner">
+        <div class="how-copy">
+          <h2 data-reveal>How booking works</h2>
+          <ol class="steps">
+            <li data-reveal style="--i:1"><b>Send a request</b><span>Pick a stay, your dates and guests. It takes a minute and you pay nothing yet.</span></li>
+            <li data-reveal style="--i:2"><b>The host replies</b><span>Your request goes straight to the host, who accepts or declines. You can watch the status under My trips.</span></li>
+            <li data-reveal style="--i:3"><b>Confirm on WhatsApp</b><span>Once accepted, we message your WhatsApp with the booking details and a QR code to pay.</span></li>
+          </ol>
+        </div>
+        <div class="how-phone" data-reveal="scale" id="howPhone"></div>
+      </div>
+    </section>
+
+    <section class="trips wrap" id="trips">
+      <div class="section-head">
+        <h2>My trips</h2>
+        <p class="muted">Requests you've sent from this device. Status updates live.</p>
+      </div>
+      <div id="tripList" class="trip-list"></div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <div class="wrap foot-row">
+      <a class="brand" href="/"><span class="mark" aria-hidden="true"></span>StayEaze</a>
+      <p class="muted">Listings and photos shown are samples.</p>
+      <nav><a href="/login?role=host&next=%2Fhost">Host login</a><a href="/admin">Admin</a></nav>
+    </div>
+  </footer>
+
+  <!-- Stay details -->
+  <div class="modal" id="stayModal" hidden role="dialog" aria-modal="true" aria-labelledby="stayTitle">
+    <div class="sheet">
+      <button class="icon-btn close" type="button" aria-label="Close"></button>
+      <div id="stayBody"></div>
+    </div>
+  </div>
+
+  <script type="module" src="/js/guest.js"></script>
+</body>
+</html>

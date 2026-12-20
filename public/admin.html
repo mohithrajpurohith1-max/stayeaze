@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>StayEaze · Admin</title>
+  <link rel="icon" href="/assets/favicon.svg">
+  <link rel="stylesheet" href="/fonts/font.css">
+  <link rel="stylesheet" href="/css/base.css">
+  <link rel="stylesheet" href="/css/panel.css">
+  <link rel="stylesheet" href="/css/admin.css">
+</head>
+<body>
+  <div class="progress" aria-hidden="true"></div>
+  <header class="bar-top" id="bar">
+    <div class="wrap bar-row">
+      <a class="brand" href="/admin"><span class="mark" aria-hidden="true"></span>StayEaze <span class="role">Admin</span></a>
+      <span class="spacer"></span>
+      <span class="live-dot off" id="live">Live</span>
+      <a class="link" href="/host">Host page</a>
+      <a class="link" href="/">Guest site</a>
+      <button class="icon-btn bell" id="bell" type="button" aria-label="Notifications"><span class="badge" id="badge" hidden>0</span></button>
+      <div class="acct" id="acct"></div>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <section class="page-head">
+      <div>
+        <h1 id="pageTitle">Overview</h1>
+        <p id="pageSub">Every request across your stays, as it happens. Hosts decide; you see the outcome here.</p>
+      </div>
+    </section>
+
+    <div class="views seg-tabs big" role="tablist" id="views">
+      <span class="thumb" aria-hidden="true"></span>
+      <button role="tab" data-view="overview" aria-selected="true">Overview</button>
+      <button role="tab" data-view="owners" aria-selected="false">Owners and homestays <span class="n" id="nOwners">0</span></button>
+    </div>
+
+    <div id="viewOverview" class="view">
+    <div class="mode-note" id="modeNote" hidden></div>
+
+    <section class="stats">
+      <div class="stat" data-reveal style="--i:0"><span>Requests</span><b id="sTotal">0</b><small>all time</small></div>
+      <div class="stat" data-reveal style="--i:1"><span>Waiting on hosts</span><b id="sPending">0</b><small id="sOldest">&nbsp;</small></div>
+      <div class="stat" data-reveal style="--i:2"><span>Accepted</span><b id="sAccepted">0</b><small id="sRate">&nbsp;</small></div>
+      <div class="stat" data-reveal style="--i:3"><span>Declined</span><b id="sRejected">0</b><small>requests</small></div>
+      <div class="stat hl" data-reveal style="--i:4"><span>Confirmed value</span><b id="sValue">₹0</b><small>accepted stays, before payment</small></div>
+    </section>
+
+    <section class="dash">
+      <div class="card-box feed-box" id="feedBox" data-reveal>
+        <div class="box-head">
+          <h2>Notifications</h2>
+          <div class="feed-tools">
+            <div class="seg-tabs" role="tablist" id="feedTabs">
+              <span class="thumb" aria-hidden="true"></span>
+              <button role="tab" data-f="all" aria-selected="true">All</button>
+              <button role="tab" data-f="pending" aria-selected="false">Waiting</button>
+              <button role="tab" data-f="accepted" aria-selected="false">Accepted</button>
+              <button role="tab" data-f="rejected" aria-selected="false">Declined</button>
+              <button role="tab" data-f="listed" aria-selected="false">Listings</button>
+            </div>
+            <button class="btn ghost sm" id="readAll" type="button">Mark all read</button>
+          </div>
+        </div>
+        <ul class="feed" id="feed"></ul>
+      </div>
+
+      <div class="side-col">
+        <div class="card-box" data-reveal style="--i:1">
+          <div class="box-head"><h2>WhatsApp outbox</h2><span class="pill" id="waMode"></span></div>
+          <ul class="outbox" id="outbox"></ul>
+        </div>
+        <div class="card-box" data-reveal style="--i:2">
+          <div class="box-head"><h2>Requests by place</h2></div>
+          <ul class="bars" id="bars"></ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="card-box table-box" data-reveal>
+      <div class="box-head">
+        <h2>All bookings</h2>
+        <div class="toolbar" style="margin:0">
+          <label class="sr-only" for="q">Search bookings</label>
+          <input id="q" class="input" type="search" placeholder="Search guest, stay or booking ID">
+          <label class="sr-only" for="fCity">Place</label>
+          <select id="fCity" class="input"><option value="">All places</option></select>
+          <label class="sr-only" for="fStatus">Status</label>
+          <select id="fStatus" class="input">
+            <option value="">Any status</option><option value="pending">Waiting</option><option value="accepted">Accepted</option><option value="rejected">Declined</option>
+          </select>
+        </div>
+      </div>
+      <div class="table-scroll">
+        <table class="tbl">
+          <thead><tr><th>Booking</th><th>Guest</th><th>Stay</th><th>Dates</th><th class="num">Total</th><th>Host</th><th>Status</th></tr></thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </div>
+      <p class="tbl-foot muted" id="tblFoot"></p>
+    </section>
+    </div>
+
+    <div id="viewOwners" class="view" hidden>
+      <section class="owner-stats stats">
+        <div class="stat"><span>Homestay owners</span><b id="oOwners">0</b><small>host accounts</small></div>
+        <div class="stat"><span>Homestays</span><b id="oStays">0</b><small id="oStaysSub">&nbsp;</small></div>
+        <div class="stat"><span>Requests</span><b id="oReq">0</b><small>across all homestays</small></div>
+        <div class="stat hl"><span>Confirmed value</span><b id="oValue">₹0</b><small>accepted stays</small></div>
+      </section>
+      <div class="toolbar">
+        <label class="sr-only" for="oq">Search owners</label>
+        <input id="oq" class="input" type="search" placeholder="Search owner, phone, homestay or address" style="min-width:min(380px,100%)">
+        <label class="sr-only" for="oCity">Place</label>
+        <select id="oCity" class="input"><option value="">All places</option></select>
+      </div>
+      <div class="owners" id="owners"></div>
+    </div>
+  </main>
+
+  <div class="modal msg-modal" id="msgModal" hidden role="dialog" aria-modal="true" aria-label="WhatsApp message">
+    <div class="sheet">
+      <button class="icon-btn close" type="button" aria-label="Close"></button>
+      <div id="msgBody" style="display:contents"></div>
+    </div>
+  </div>
+
+  <script type="module" src="/js/admin.js"></script>
+</body>
+</html>

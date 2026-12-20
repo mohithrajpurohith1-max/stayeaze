@@ -1,0 +1,8 @@
+# Live data: accounts, password hashes, sessions, bookings, owner phone numbers
+data/
+# Photos uploaded by hosts
+public/uploads/
+# Local tooling and secrets
+.claude/
+.env
+node_modules/
