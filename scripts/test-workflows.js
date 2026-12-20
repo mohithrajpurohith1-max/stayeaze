@@ -89,7 +89,7 @@ class Client {
 
 function startServerProcess() {
   return new Promise((resolve, reject) => {
-    const proc = spawn(process.execPath, ['server.js'], {
+    const proc = spawn(process.execPath, ['server/local.js'], {
       cwd: path.join(__dirname, '..'),
       env: {
         ...process.env,

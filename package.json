@@ -3,9 +3,9 @@
   "version": "1.0.0",
   "private": true,
   "description": "Stays booking site with guest, host and admin pages, live notifications and WhatsApp confirmations.",
-  "main": "server.js",
+  "main": "server/app.js",
   "scripts": {
-    "start": "node server.js",
+    "start": "node server/local.js",
     "migrate": "node scripts/migrate-json-to-firestore.js",
     "test": "node scripts/test-workflows.js",
     "test:emulator": "firebase emulators:exec --project demo-stayeaze-test --only firestore \"node scripts/test-workflows.js\"",

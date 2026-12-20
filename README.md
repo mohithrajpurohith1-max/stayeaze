@@ -81,7 +81,7 @@ npm run test:emulator
 Run syntax checks with:
 
 ```bash
-node --check server.js
+node --check server/app.js
 ```
 
 ## Accounts
@@ -128,7 +128,7 @@ StayEaze is configured for zero-build-step deployment on Vercel using its existi
 - **Root Directory:** `.` (repository root)
 - **Region:** `bom1` (Mumbai, configured in `vercel.json` to sit close to Firestore)
 - **Function Routing (`vercel.json` & `api/index.js`):**
-  - `/api/*` routes to the shared serverless handler `api/index.js` (wrapping `server.js` without calling `server.listen()`).
+  - `/api/*` routes to the shared serverless handler `api/index.js` (wrapping `server/app.js` without calling `server.listen()`).
   - `/host` and `/admin` also route through `api/index.js` so server-side role/session gates and redirects are enforced on direct loads and page refreshes.
   - `/` and `/login` (plus static assets under `public/css`, `public/js`, `public/assets`, `public/fonts`) are served directly as static files.
 
@@ -152,7 +152,7 @@ Add these in **Vercel > Project Settings > Environment Variables** (for Producti
 - `WHATSAPP_PHONE_NUMBER_ID` *(optional)* — Meta Cloud API phone number ID
 
 ### 4. Notification Polling Behavior
-Because serverless functions do not share long-lived in-memory SSE connections across invocations, the frontend (`public/js/common.js`) polls `GET /api/updates` every 5 seconds, enforces the same role-based permissions, pauses when the browser tab is hidden, prevents overlapping requests, and cleans up on page unload. Local SSE (`/api/events`) remains available in `server.js` for local development.
+Because serverless functions do not share long-lived in-memory SSE connections across invocations, the frontend (`public/js/common.js`) polls `GET /api/updates` every 5 seconds, enforces the same role-based permissions, pauses when the browser tab is hidden, prevents overlapping requests, and cleans up on page unload. Local SSE (`/api/events`) remains available in `server/app.js` for local development.
 
 ### 5. Firestore Security Rules
 Apply `firestore.rules` in the Firebase Console so direct client access to Firestore is denied (`allow read, write: if false;`).
@@ -160,7 +160,8 @@ Apply `firestore.rules` in the Firebase Console so direct client access to Fires
 ## Files
 
 ```
-server.js                          HTTP server, API, permissions, live events
+server/app.js                      HTTP request handler, API, permissions, live events
+server/local.js                    Local development HTTP server entry point
 server/firebase.js                 Firebase Admin SDK initialization
 server/store.js                    Cloud Firestore data-access layer
 server/auth.js                     passwords, sessions, login limits

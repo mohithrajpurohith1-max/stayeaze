@@ -4,18 +4,18 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 
-require('dotenv').config({ path: path.join(__dirname, '.env'), quiet: true });
+require('dotenv').config({ path: path.join(__dirname, '..', '.env'), quiet: true });
 
-const { initFirebase } = require('./server/firebase');
-const seed = require('./server/seed');
-const store = require('./server/store');
-const auth = require('./server/auth');
-const whatsapp = require('./server/whatsapp');
-const storage = require('./server/storage');
+const { initFirebase } = require('./firebase');
+const seed = require('./seed');
+const store = require('./store');
+const auth = require('./auth');
+const whatsapp = require('./whatsapp');
+const storage = require('./storage');
 
 const { cities, categories } = seed;
 const PORT = Number(process.env.PORT) || 3000;
-const PUBLIC = path.join(__dirname, 'public');
+const PUBLIC = path.join(__dirname, '..', 'public');
 const UPLOADS = path.join(PUBLIC, 'uploads');
 
 const MIME = {
@@ -673,9 +673,4 @@ if (require.main === module) {
   start();
 }
 
-handleRequest.start = start;
-handleRequest.firstRun = firstRun;
-handleRequest.ensureInitialized = ensureInitialized;
-handleRequest.handleRequest = handleRequest;
-
-module.exports = handleRequest;
+module.exports = { start, firstRun, ensureInitialized, handleRequest };
