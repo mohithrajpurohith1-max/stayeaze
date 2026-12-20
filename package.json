@@ -3,7 +3,6 @@
   "version": "1.0.0",
   "private": true,
   "description": "Stays booking site with guest, host and admin pages, live notifications and WhatsApp confirmations.",
-  "main": "server/app.js",
   "scripts": {
     "start": "node server/local.js",
     "migrate": "node scripts/migrate-json-to-firestore.js",
