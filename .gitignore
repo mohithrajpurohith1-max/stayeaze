@@ -8,6 +8,7 @@ public/uploads/
 .env.*
 !.env.example
 *firebase-adminsdk*.json
+stayeaze-b0bc8-firebase-adminsdk-fbsvc-a347034fa2.json
 *service-account*.json
 node_modules/
 
