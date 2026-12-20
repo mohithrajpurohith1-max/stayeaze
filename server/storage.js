@@ -25,8 +25,10 @@ function parseDataUrl(dataUrl) {
   return { buf, ext, contentType, filename };
 }
 
+const getBlobToken = () => process.env.BLOB_READ_WRITE_TOKEN || process.env.MBLOB_READ_WRITE_TOKEN || '';
+
 function mode() {
-  if (process.env.BLOB_READ_WRITE_TOKEN) return 'vercel-blob';
+  if (getBlobToken()) return 'vercel-blob';
   if (process.env.VERCEL) return 'unconfigured';
   return 'local';
 }
@@ -34,6 +36,7 @@ function mode() {
 async function saveImage(dataUrl) {
   const { buf, contentType, filename } = parseDataUrl(dataUrl);
   const currentMode = mode();
+  const blobToken = getBlobToken();
 
   if (currentMode === 'vercel-blob') {
     const { put } = require('@vercel/blob');
@@ -41,7 +44,7 @@ async function saveImage(dataUrl) {
       access: 'public',
       contentType,
       addRandomSuffix: false,
-      token: process.env.BLOB_READ_WRITE_TOKEN,
+      token: blobToken,
     });
     return { url: blob.url };
   }
