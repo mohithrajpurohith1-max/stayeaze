@@ -5,4 +5,19 @@ public/uploads/
 # Local tooling and secrets
 .claude/
 .env
+.env.*
+!.env.example
+*firebase-adminsdk*.json
+*service-account*.json
 node_modules/
+
+# Firebase emulator and debug files
+.firebase/
+firebase-debug.log
+firestore-debug.log
+ui-debug.log
+*.log
+
+# Local backups
+*.backup
+*.bak

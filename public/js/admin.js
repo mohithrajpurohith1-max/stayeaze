@@ -264,9 +264,9 @@ function renderTable() {
       <td>${esc(b.name)}<small>${esc(prettyPhone(b.phone))}</small></td>
       <td>${esc(b.stay?.title)}<small>${esc(b.city?.name)}</small></td>
       <td>${fmtDate(b.checkIn)} – ${fmtDate(b.checkOut)}<small>${b.unit === 'month' ? `${b.nights} days, monthly` : `${b.nights} night${b.nights > 1 ? 's' : ''}`} · ${b.guests} guest${b.guests > 1 ? 's' : ''}</small></td>
-      <td class="num">${inr(b.total)}</td>
+      <td class="num">${inr(b.total)}${b.discountPercent > 0 ? `<small>${b.discountPercent}% loyalty · was ${inr(b.originalTotal)} (−${inr(b.discountAmount)})</small>` : ''}</td>
       <td>${esc(b.stay?.hostName)}</td>
-      <td><span class="pill ${b.status}">${label[b.status]}</span></td>
+      <td><span class="pill ${b.status}">${b.completed ? 'Completed' : label[b.status]}</span></td>
     </tr>`).join('') : `<tr><td colspan="7"><div class="empty">${icon('search')}${state.bookings.length ? 'No bookings match those filters.' : 'No bookings yet.'}</div></td></tr>`;
   const total = list.reduce((t, b) => t + (b.status === 'accepted' ? b.total : 0), 0);
   $('#tblFoot').textContent = `Showing ${list.length} of ${state.bookings.length} bookings · ${inr(total)} accepted in this view`;
@@ -284,7 +284,7 @@ function showMessage(bookingId) {
         <dt>To</dt><dd>${esc(prettyPhone(m.to))}</dd>
         <dt>From</dt><dd>${esc(m.from)}</dd>
         <dt>Guest</dt><dd>${esc(b?.name || '')}</dd>
-        <dt>Booking</dt><dd>${esc(b?.code || '')} · ${inr(b?.total)}</dd>
+        <dt>Booking</dt><dd>${esc(b?.code || '')} · ${b?.discountPercent > 0 ? `${inr(b.total)} (was ${inr(b.originalTotal)}, ${b.discountPercent}% loyalty −${inr(b.discountAmount)})` : inr(b?.total)}</dd>
         <dt>Host</dt><dd>${esc(b?.stay?.hostName || '')}</dd>
         <dt>Time</dt><dd>${new Date(m.createdAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}</dd>
       </dl>

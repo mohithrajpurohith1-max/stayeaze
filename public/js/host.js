@@ -122,13 +122,13 @@ function card(b) {
         <span>${b.unit === 'month' ? `${b.nights} days, monthly` : `${b.nights} night${b.nights > 1 ? 's' : ''}`}</span>
         <span>${icon('users')}${b.guests} guest${b.guests > 1 ? 's' : ''}</span>
         <span>${icon('chat')}${esc(prettyPhone(b.phone))}</span>
-        <span class="money">${inr(b.total)}</span>
+        <span class="money">${b.discountPercent > 0 ? `<s>${inr(b.originalTotal)}</s> ${inr(b.total)} <small>(${b.discountPercent}% loyalty, −${inr(b.discountAmount)})</small>` : inr(b.total)}</span>
       </div>
       ${b.note ? `<div class="note">“${esc(b.note)}”</div>` : ''}
       ${b.hostNote && b.status !== 'pending' ? `<div class="note">Your note: ${esc(b.hostNote)}</div>` : ''}
     </div>
     <div class="side">
-      <span class="pill ${b.status}">${label[b.status]}</span>
+      <span class="pill ${b.status}">${b.completed ? 'Completed' : label[b.status]}</span>
       ${b.status === 'pending' ? `
         <div class="decline-box"><div><textarea class="input" placeholder="Optional note for the guest, e.g. booked those nights" maxlength="300"></textarea></div></div>
         <div class="actions">

@@ -30,34 +30,30 @@ function parseCookies(req) {
   return out;
 }
 
-function createSession(res, userId) {
+async function createSession(res, userId) {
   const token = crypto.randomBytes(32).toString('base64url');
   const expires = Date.now() + SESSION_DAYS * 86400000;
-  const { db } = store;
-  db.sessions = db.sessions.filter((s) => s.expires > Date.now());
-  db.sessions.push({ hash: sha(token), userId, expires });
-  store.save();
+  await store.createSessionRecord({ hash: sha(token), userId, expires });
+  store.pruneExpiredSessions().catch(() => {});
   const secure = process.env.PUBLIC_BASE_URL?.startsWith('https') ? '; Secure' : '';
   res.setHeader('Set-Cookie', `${COOKIE}=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${SESSION_DAYS * 86400}${secure}`);
 }
 
-function destroySession(req, res) {
+async function destroySession(req, res) {
   const token = parseCookies(req)[COOKIE];
   if (token) {
-    const h = sha(token);
-    store.db.sessions = store.db.sessions.filter((s) => s.hash !== h);
-    store.save();
+    await store.deleteSession(sha(token));
   }
   res.setHeader('Set-Cookie', `${COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0`);
 }
 
-function currentUser(req) {
+async function currentUser(req) {
   const token = parseCookies(req)[COOKIE];
   if (!token) return null;
-  const h = sha(token);
-  const s = store.db.sessions.find((x) => x.hash === h && x.expires > Date.now());
+  const s = await store.getSession(sha(token));
   if (!s) return null;
-  return store.db.users.find((u) => u.id === s.userId && !u.disabled) || null;
+  const u = await store.getUserById(s.userId);
+  return u && !u.disabled ? u : null;
 }
 
 // Public view of an account (never includes the password hash).

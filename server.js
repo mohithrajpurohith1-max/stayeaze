@@ -1,8 +1,12 @@
-// StayEaze: guest, host and admin pages with accounts and live updates. No dependencies; run `node server.js`.
+// StayEaze: guest, host and admin pages with accounts, Firestore storage and live updates.
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+
+require('dotenv').config({ path: path.join(__dirname, '.env'), quiet: true });
+
+const { initFirebase } = require('./server/firebase');
 const seed = require('./server/seed');
 const store = require('./server/store');
 const auth = require('./server/auth');
@@ -22,26 +26,49 @@ const STAY_TYPES = ['Entire house', 'Apartment', 'Villa', 'Cottage', 'Bungalow',
 const MIN_MONTHLY_NIGHTS = 30;
 
 // ---------- first run: demo accounts and sample stays ----------
-(function firstRun() {
-  const { db } = store;
-  const now = new Date().toISOString();
-  if (!db.users.length) {
-    db.users.push({ ...seed.admin, role: 'admin', password: auth.hashPassword(seed.DEMO_ADMIN_PASSWORD), createdAt: now });
-    for (const h of Object.values(seed.hosts)) db.users.push({ ...h, role: 'host', password: auth.hashPassword(seed.DEMO_HOST_PASSWORD), createdAt: '2026-12-01T09:00:00.000Z' });
-  }
-  if (!db.stays.length) db.stays = structuredClone(seed.stays);
-  // Older databases: give every stay a kind of stay, add the new sample stays once, and rename the admin.
-  if ((db.seedVersion || 1) < 2) {
-    const kindOf = Object.fromEntries(seed.stays.map((s) => [s.id, s.category]));
-    for (const s of db.stays) if (!s.category) s.category = kindOf[s.id] || (s.type === 'Villa' ? 'villa' : s.type === 'Farmstay' ? 'farmstay' : 'homestay');
-    if (db.stays.some((s) => /^s\d+$/.test(s.id))) for (const s of seed.stays) if (!db.stays.some((x) => x.id === s.id)) db.stays.push(structuredClone(s));
-    const a = db.users.find((u) => u.id === 'admin');
-    if (a && a.name === 'Sojourn Admin') a.name = seed.admin.name;
-    db.seedVersion = 2;
-  }
+async function firstRun() {
   fs.mkdirSync(UPLOADS, { recursive: true });
-  store.save();
-})();
+  const now = new Date().toISOString();
+
+  const existingUsers = await store.listUsers();
+  if (!existingUsers.length) {
+    await store.createUser({ ...seed.admin, role: 'admin', password: auth.hashPassword(seed.DEMO_ADMIN_PASSWORD), createdAt: now });
+    for (const h of Object.values(seed.hosts)) {
+      await store.createUser({ ...h, role: 'host', password: auth.hashPassword(seed.DEMO_HOST_PASSWORD), createdAt: '2026-12-01T09:00:00.000Z' });
+    }
+  }
+
+  let existingStays = await store.listStays();
+  if (!existingStays.length) {
+    for (const s of seed.stays) {
+      await store.createStay(structuredClone(s));
+    }
+    existingStays = await store.listStays();
+  }
+
+  // Older databases: give every stay a kind of stay, add the new sample stays once, and rename the admin.
+  const meta = await store.getSeedMeta();
+  if (!meta || (meta.seedVersion || 1) < 2) {
+    const kindOf = Object.fromEntries(seed.stays.map((s) => [s.id, s.category]));
+    for (const s of existingStays) {
+      if (!s.category) {
+        const category = kindOf[s.id] || (s.type === 'Villa' ? 'villa' : s.type === 'Farmstay' ? 'farmstay' : 'homestay');
+        await store.updateStay(s.id, { category });
+      }
+    }
+    if (existingStays.some((s) => /^s\d+$/.test(s.id))) {
+      const existingIds = new Set(existingStays.map((x) => x.id));
+      for (const s of seed.stays) {
+        if (!existingIds.has(s.id)) await store.createStay(structuredClone(s));
+      }
+    }
+    const adminUser = await store.getUserById('admin');
+    if (adminUser && adminUser.name === 'Sojourn Admin') {
+      await store.updateUser('admin', { name: seed.admin.name });
+    }
+    await store.setSeedMeta({ seedVersion: 2, updatedAt: now });
+  }
+}
 
 // ---------- live events (Server-Sent Events), filtered per viewer ----------
 const clients = new Set();
@@ -52,7 +79,7 @@ function broadcast(type, makeData, canSee = () => true) {
     c.res.write(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`);
   }
 }
-setInterval(() => { for (const c of clients) c.res.write(': ping\n\n'); }, 25000);
+setInterval(() => { for (const c of clients) c.res.write(': ping\n\n'); }, 25000).unref();
 
 // ---------- helpers ----------
 const json = (res, code, data) => {
@@ -67,14 +94,11 @@ const readBody = (req, limit = 1e5) => new Promise((resolve, reject) => {
   req.on('end', () => { try { resolve(raw ? JSON.parse(raw) : {}); } catch { reject(new Error('Invalid JSON')); } });
   req.on('error', reject);
 });
-const db = () => store.db;
-const stayById = (id) => db().stays.find((s) => s.id === id);
+
 const cityById = (id) => cities.find((c) => c.id === id);
-const userById = (id) => db().users.find((u) => u.id === id);
-const hostName = (s) => userById(s.hostId)?.name || s.ownerName || 'Host';
+const hostNameFrom = (s, userMap) => (s && userMap?.get(s.hostId)?.name) || s?.ownerName || 'Host';
 const isDate = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s));
 const nightsBetween = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 86400000);
-const overlaps = (a, b) => a.checkIn < b.checkOut && b.checkIn < a.checkOut;
 const clean = (v, max) => String(v ?? '').trim().slice(0, max);
 const catById = (id) => categories.find((c) => c.id === id);
 const unitOf = (s) => catById(s.category)?.unit || 'night';
@@ -82,41 +106,57 @@ const unitOf = (s) => catById(s.category)?.unit || 'night';
 const totalFor = (s, nights) => (unitOf(s) === 'month' ? Math.round((s.price * nights) / 30) : s.price * nights);
 
 // What guests may see of a stay: no owner phone, no exact address.
-function publicStay(s) {
+function publicStay(s, userMap) {
   return {
     id: s.id, city: s.city, category: s.category, unit: unitOf(s), title: s.title, area: s.area, type: s.type, price: s.price,
     rating: s.rating ?? null, reviews: s.reviews ?? 0, guests: s.guests, beds: s.beds, baths: s.baths,
-    images: s.images, amenities: s.amenities, about: s.about, hostId: s.hostId, hostName: hostName(s), createdAt: s.createdAt,
+    images: s.images, amenities: s.amenities, about: s.about, hostId: s.hostId, hostName: hostNameFrom(s, userMap), createdAt: s.createdAt,
   };
 }
 // Full record for the owner and admin.
-const fullStay = (s) => ({ ...s, unit: unitOf(s), hostName: hostName(s), bookings: db().bookings.filter((b) => b.stayId === s.id).length });
+const fullStay = (s, userMap, bookingsCount = 0) => ({
+  ...s,
+  unit: unitOf(s),
+  hostName: hostNameFrom(s, userMap),
+  bookings: bookingsCount,
+});
 
-const canSeeBooking = (u, b) => u && (u.role === 'admin' || (u.role === 'host' && stayById(b.stayId)?.hostId === u.id) || (u.role === 'guest' && b.guestId === u.id));
-function enrich(b, viewer) {
-  const s = stayById(b.stayId);
+const canSeeBooking = (u, b, s) => u && (u.role === 'admin' || (u.role === 'host' && s?.hostId === u.id) || (u.role === 'guest' && b.guestId === u.id));
+
+function enrich(b, viewer, s, userMap) {
   const c = s && cityById(s.city);
   const showAddress = viewer && (viewer.role !== 'guest' || b.status === 'accepted');
+  const hName = hostNameFrom(s, userMap);
   return {
     ...b,
-    stay: s ? { id: s.id, title: s.title, area: s.area, unit: unitOf(s), image: s.images[0], hostName: hostName(s), hostId: s.hostId, address: showAddress ? [s.address, s.pincode].filter(Boolean).join(' ') : undefined, mapUrl: showAddress ? s.mapUrl : undefined } : null,
+    originalTotal: Number(b.originalTotal ?? b.total),
+    discountPercent: Number(b.discountPercent || 0),
+    discountAmount: Number(b.discountAmount || 0),
+    loyaltyMilestone: b.loyaltyMilestone ?? null,
+    completed: store.isCompletedBooking(b),
+    stay: s ? {
+      id: s.id, title: s.title, area: s.area, unit: unitOf(s), image: s.images[0], hostName: hName, hostId: s.hostId,
+      address: showAddress ? [s.address, s.pincode].filter(Boolean).join(' ') : undefined,
+      mapUrl: showAddress ? s.mapUrl : undefined,
+    } : null,
     city: c ? { id: c.id, name: c.name } : null,
   };
 }
-function bookingNote(b) {
-  const s = stayById(b.stayId);
+
+function bookingNote(b, s, userMap) {
   const c = cityById(s.city);
   const first = b.name.split(' ')[0];
-  const h = hostName(s);
+  const h = hostNameFrom(s, userMap);
+  const disc = b.discountPercent > 0 ? ` (${b.discountPercent}% loyalty discount applied)` : '';
   return {
     pending: { title: 'New stay request', text: `${b.name} asked for ${s.title}, ${c.name}. Waiting for ${h}.` },
-    accepted: { title: 'Request accepted', text: `${h} accepted ${first}’s stay at ${s.title}. WhatsApp confirmation sent.` },
+    accepted: { title: 'Request accepted', text: `${h} accepted ${first}’s stay at ${s.title}${disc}. WhatsApp confirmation sent.` },
     rejected: { title: 'Request declined', text: `${h} declined ${first}’s stay at ${s.title}.` },
   }[b.status];
 }
-function pushNotification(n) {
-  db().notifications.unshift(n);
-  db().notifications.sort((x, y) => y.updatedAt.localeCompare(x.updatedAt));
+
+async function pushNotification(n) {
+  await store.saveNotification(n);
   broadcast('notification', n, (u) => u?.role === 'admin');
 }
 
@@ -150,12 +190,12 @@ function validateStay(body) {
   return { v, e };
 }
 
-function stayListedNote(s, verb = 'listed') {
+async function stayListedNote(s, verb = 'listed', hostDisplayName = 'Host') {
   const now = new Date().toISOString();
-  pushNotification({
+  await pushNotification({
     id: store.id('nt'), kind: 'stay', stayId: s.id, status: 'listed',
     title: verb === 'listed' ? 'New homestay listed' : 'Homestay updated',
-    text: `${hostName(s)} ${verb} ${s.title} in ${cityById(s.city).name}.`,
+    text: `${hostDisplayName} ${verb} ${s.title} in ${cityById(s.city).name}.`,
     read: false, createdAt: now, updatedAt: now,
   });
 }
@@ -164,7 +204,7 @@ function stayListedNote(s, verb = 'listed') {
 async function api(req, res, url) {
   const p = url.pathname;
   const m = req.method;
-  const me = auth.currentUser(req);
+  const me = await auth.currentUser(req);
   const need = (...roles) => {
     if (!me) { json(res, 401, { error: 'Please log in.' }); return false; }
     if (roles.length && !roles.includes(me.role)) { json(res, 403, { error: 'Your account can’t do that.' }); return false; }
@@ -185,7 +225,22 @@ async function api(req, res, url) {
   }
 
   // ----- auth -----
-  if (p === '/api/me' && m === 'GET') return json(res, 200, { user: auth.publicUser(me) });
+  if (p === '/api/me' && m === 'GET') {
+    let loyalty = null;
+    if (me?.role === 'guest') {
+      const guestBookings = await store.listBookings({ guestId: me.id });
+      const info = store.computeLoyaltyFromBookings(guestBookings);
+      loyalty = {
+        completedCount: info.completedCount,
+        nextNumber: info.nextNumber,
+        eligible: info.eligible,
+        discountPercent: info.discountPercent,
+        milestoneNumber: info.milestoneNumber,
+        step: store.LOYALTY_STEP,
+      };
+    }
+    return json(res, 200, { user: auth.publicUser(me), loyalty });
+  }
 
   if (p === '/api/auth/signup' && m === 'POST') {
     const b = await body(); if (!b) return;
@@ -196,17 +251,16 @@ async function api(req, res, url) {
     if (phone.length < 11 || phone.length > 15) errors.phone = 'Enter a WhatsApp number with country code, or a 10-digit Indian number.';
     if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) errors.email = 'Check the email address.';
     if (password.length < 8) errors.password = 'Use at least 8 characters.';
-    if (!errors.phone && db().users.some((u) => u.phone === phone)) errors.phone = 'An account already uses this number. Log in instead.';
+    if (!errors.phone && await store.getUserByPhone(phone)) errors.phone = 'An account already uses this number. Log in instead.';
     if (Object.keys(errors).length) return json(res, 422, { error: 'Please check the highlighted fields.', errors });
     const user = { id: store.id('u'), role, name, phone, email, password: auth.hashPassword(password), createdAt: new Date().toISOString() };
-    db().users.push(user);
-    auth.createSession(res, user.id);
+    await store.createUser(user);
+    await auth.createSession(res, user.id);
     if (role === 'host') {
       const now = user.createdAt;
-      pushNotification({ id: store.id('nt'), kind: 'owner', status: 'listed', title: 'New homestay owner', text: `${name} created a host account.`, read: false, createdAt: now, updatedAt: now });
+      await pushNotification({ id: store.id('nt'), kind: 'owner', status: 'listed', title: 'New homestay owner', text: `${name} created a host account.`, read: false, createdAt: now, updatedAt: now });
       broadcast('owners', {}, (u) => u?.role === 'admin');
     }
-    store.save();
     return json(res, 201, { user: auth.publicUser(user) });
   }
 
@@ -215,25 +269,31 @@ async function api(req, res, url) {
     const phone = whatsapp.normalisePhone(b.phone);
     const ip = req.socket.remoteAddress || '';
     if (auth.tooManyAttempts(`${ip}|${phone}`)) return json(res, 429, { error: 'Too many attempts. Wait 15 minutes and try again.' });
-    const user = db().users.find((u) => u.phone === phone && !u.disabled);
-    if (!user || !auth.checkPassword(String(b.password || ''), user.password)) return json(res, 401, { error: 'That phone number and password don’t match.' });
-    auth.createSession(res, user.id);
+    const user = await store.getUserByPhone(phone);
+    if (!user || user.disabled || !auth.checkPassword(String(b.password || ''), user.password)) return json(res, 401, { error: 'That phone number and password don’t match.' });
+    await auth.createSession(res, user.id);
     return json(res, 200, { user: auth.publicUser(user) });
   }
 
-  if (p === '/api/auth/logout' && m === 'POST') { auth.destroySession(req, res); return json(res, 200, { ok: true }); }
+  if (p === '/api/auth/logout' && m === 'POST') { await auth.destroySession(req, res); return json(res, 200, { ok: true }); }
 
   // ----- public -----
   if (p === '/api/cities') {
+    const activeStays = await store.listStays({ activeOnly: true });
     return json(res, 200, cities.map((c) => {
-      const list = db().stays.filter((s) => s.active && s.city === c.id);
+      const list = activeStays.filter((s) => s.city === c.id);
       const nightly = list.filter((s) => unitOf(s) === 'night');
       return { ...c, count: list.length, from: nightly.length ? Math.min(...nightly.map((s) => s.price)) : null };
     }));
   }
   if (p === '/api/stays' && m === 'GET') {
     const city = url.searchParams.get('city');
-    return json(res, 200, db().stays.filter((s) => s.active && (!city || s.city === city)).map(publicStay));
+    const [stays, users] = await Promise.all([
+      store.listStays({ activeOnly: true, city: city || null }),
+      store.listUsers(),
+    ]);
+    const userMap = new Map(users.map((u) => [u.id, u]));
+    return json(res, 200, stays.map((s) => publicStay(s, userMap)));
   }
   if (p === '/api/config') return json(res, 200, { whatsappMode: whatsapp.live() ? 'live' : 'simulated', businessNumber: whatsapp.config.businessNumber, stayTypes: STAY_TYPES, categories, minMonthlyNights: MIN_MONTHLY_NIGHTS });
 
@@ -241,7 +301,7 @@ async function api(req, res, url) {
   if (p === '/api/bookings' && m === 'POST') {
     if (!need('guest')) return;
     const b = await body(); if (!b) return;
-    const s = stayById(b.stayId);
+    const s = await store.getStayById(b.stayId);
     const name = clean(b.name || me.name, 80);
     const phone = whatsapp.normalisePhone(b.phone || me.phone);
     const guests = Number(b.guests) || 1;
@@ -256,67 +316,107 @@ async function api(req, res, url) {
     if (isDate(b.checkIn) && b.checkIn < new Date().toISOString().slice(0, 10)) errors.checkIn = 'Check-in can’t be in the past.';
     if (s && (guests < 1 || guests > s.guests)) errors.guests = `This stay fits up to ${s.guests} guests.`;
     if (Object.keys(errors).length) return json(res, 422, { error: errors.stayId || 'Please check the highlighted fields.', errors });
-    if (db().bookings.some((x) => x.stayId === s.id && x.status === 'accepted' && overlaps(x, b))) return json(res, 409, { error: 'Those dates are already booked at this stay. Try other dates.', errors: { checkIn: 'Already booked' } });
 
     const nights = nightsBetween(b.checkIn, b.checkOut);
     const now = new Date().toISOString();
-    const booking = {
-      id: store.id('bk'), code: store.code(), stayId: s.id, guestId: me.id, name, phone, guests,
-      checkIn: b.checkIn, checkOut: b.checkOut, nights, unit: unitOf(s), total: totalFor(s, nights),
-      note: clean(b.note, 400), status: 'pending', hostNote: '', createdAt: now, decidedAt: null,
-    };
-    db().bookings.unshift(booking);
-    store.save();
-    broadcast('booking', (u) => enrich(booking, u), (u) => canSeeBooking(u, booking));
-    pushNotification({ id: store.id('nt'), kind: 'booking', bookingId: booking.id, status: 'pending', ...bookingNote(booking), read: false, createdAt: now, updatedAt: now });
-    return json(res, 201, enrich(booking, me));
+    let booking, stay;
+    try {
+      const result = await store.createBookingAtomic({
+        stayId: s.id,
+        checkIn: b.checkIn,
+        checkOut: b.checkOut,
+        buildBooking: (txStay) => {
+          const subtotal = totalFor(txStay, nights);
+          return {
+            id: store.id('bk'), code: store.code(), stayId: txStay.id, guestId: me.id, name, phone, guests,
+            checkIn: b.checkIn, checkOut: b.checkOut, nights, unit: unitOf(txStay),
+            originalTotal: subtotal, discountPercent: 0, discountAmount: 0, total: subtotal, loyaltyMilestone: null,
+            note: clean(b.note, 400), status: 'pending', hostNote: '', createdAt: now, decidedAt: null,
+          };
+        },
+      });
+      booking = result.booking;
+      stay = result.stay;
+    } catch (err) {
+      if (err.code === 'STAY_UNAVAILABLE') return json(res, 422, { error: err.message, errors: { stayId: err.message } });
+      if (err.code === 'OVERLAP') return json(res, 409, { error: err.message, errors: { checkIn: 'Already booked' } });
+      throw err;
+    }
+
+    const hostUser = await store.getUserById(stay.hostId);
+    const userMap = new Map(hostUser ? [[hostUser.id, hostUser]] : []);
+    broadcast('booking', (u) => enrich(booking, u, stay, userMap), (u) => canSeeBooking(u, booking, stay));
+    await pushNotification({ id: store.id('nt'), kind: 'booking', bookingId: booking.id, status: 'pending', ...bookingNote(booking, stay, userMap), read: false, createdAt: now, updatedAt: now });
+    return json(res, 201, enrich(booking, me, stay, userMap));
   }
 
   if (p === '/api/bookings' && m === 'GET') {
     if (!need()) return;
-    return json(res, 200, db().bookings.filter((b) => canSeeBooking(me, b)).map((b) => enrich(b, me)));
+    const [bookings, stays, users] = await Promise.all([
+      me.role === 'guest' ? store.listBookings({ guestId: me.id }) : store.listBookings(),
+      store.listStays(),
+      store.listUsers(),
+    ]);
+    const stayMap = new Map(stays.map((s) => [s.id, s]));
+    const userMap = new Map(users.map((u) => [u.id, u]));
+    return json(res, 200, bookings.filter((b) => canSeeBooking(me, b, stayMap.get(b.stayId))).map((b) => enrich(b, me, stayMap.get(b.stayId), userMap)));
   }
 
   const decide = p.match(/^\/api\/bookings\/([\w-]+)\/decision$/);
   if (decide && m === 'POST') {
     if (!need('host')) return;
     const body_ = await body(); if (!body_) return;
-    const b = db().bookings.find((x) => x.id === decide[1]);
-    if (!b || stayById(b.stayId)?.hostId !== me.id) return json(res, 404, { error: 'Request not found.' });
-    if (b.status !== 'pending') return json(res, 409, { error: `This request was already ${b.status}.` });
     if (!['accepted', 'rejected'].includes(body_.decision)) return json(res, 400, { error: 'Decision must be accepted or rejected.' });
-    if (body_.decision === 'accepted') {
-      const clash = db().bookings.find((x) => x.id !== b.id && x.stayId === b.stayId && x.status === 'accepted' && overlaps(x, b));
-      if (clash) return json(res, 409, { error: `These dates overlap booking ${clash.code}, which you already accepted.` });
-    }
-    b.status = body_.decision;
-    b.hostNote = clean(body_.note, 300);
-    b.decidedAt = new Date().toISOString();
 
-    const s = stayById(b.stayId);
+    const decidedAt = new Date().toISOString();
+    let b, s;
+    try {
+      const result = await store.decideBookingAtomic({
+        bookingId: decide[1],
+        hostId: me.id,
+        decision: body_.decision,
+        hostNote: clean(body_.note, 300),
+        decidedAt,
+      });
+      b = result.booking;
+      s = result.stay;
+    } catch (err) {
+      if (err.code === 'NOT_FOUND') return json(res, 404, { error: err.message });
+      if (err.code === 'ALREADY_DECIDED' || err.code === 'OVERLAP') return json(res, 409, { error: err.message });
+      throw err;
+    }
+
     const msg = await whatsapp.send({ booking: b, stay: s, city: cityById(s.city) });
     const message = { id: store.id('wa'), bookingId: b.id, createdAt: new Date().toISOString(), ...msg };
-    db().messages.unshift(message);
+    await store.createMessage(message);
+    await store.updateBooking(b.id, { messageId: message.id });
     b.messageId = message.id;
 
-    let n = db().notifications.find((x) => x.bookingId === b.id);
-    if (!n) { n = { id: store.id('nt'), kind: 'booking', bookingId: b.id, createdAt: b.createdAt }; db().notifications.unshift(n); }
-    Object.assign(n, { status: b.status, ...bookingNote(b), read: false, updatedAt: b.decidedAt, messageStatus: message.status });
+    const userMap = new Map([[me.id, me]]);
+    let n = await store.getNotificationByBookingId(b.id);
+    if (!n) n = { id: store.id('nt'), kind: 'booking', bookingId: b.id, createdAt: b.createdAt };
+    Object.assign(n, { status: b.status, ...bookingNote(b, s, userMap), read: false, updatedAt: b.decidedAt, messageStatus: message.status });
     if (message.status === 'failed') n.text += ` WhatsApp failed: ${message.error}`;
-    db().notifications.sort((x, y) => y.updatedAt.localeCompare(x.updatedAt));
-    store.save();
+    await store.saveNotification(n);
 
     const hostOrAdmin = (u) => u && (u.role === 'admin' || (u.role === 'host' && u.id === s.hostId));
     broadcast('message', message, hostOrAdmin);
-    broadcast('booking', (u) => enrich(b, u), (u) => canSeeBooking(u, b));
+    broadcast('booking', (u) => enrich(b, u, s, userMap), (u) => canSeeBooking(u, b, s));
     broadcast('notification', n, (u) => u?.role === 'admin');
-    return json(res, 200, { booking: enrich(b, me), message });
+    return json(res, 200, { booking: enrich(b, me, s, userMap), message });
   }
 
   // ----- host: homestays -----
   if (p === '/api/host/stays' && m === 'GET') {
     if (!need('host')) return;
-    return json(res, 200, db().stays.filter((s) => s.hostId === me.id).map(fullStay));
+    const [stays, allBookings] = await Promise.all([
+      store.listStays({ hostId: me.id }),
+      store.listBookings(),
+    ]);
+    const userMap = new Map([[me.id, me]]);
+    const counts = new Map();
+    for (const bk of allBookings) counts.set(bk.stayId, (counts.get(bk.stayId) || 0) + 1);
+    return json(res, 200, stays.map((s) => fullStay(s, userMap, counts.get(s.id) || 0)));
   }
   if (p === '/api/host/stays' && m === 'POST') {
     if (!need('host')) return;
@@ -325,32 +425,32 @@ async function api(req, res, url) {
     if (Object.keys(e).length) return json(res, 422, { error: 'Please check the highlighted fields.', errors: e });
     const now = new Date().toISOString();
     const s = { id: store.id('st'), ...v, rating: null, reviews: 0, hostId: me.id, active: b.active !== false, createdAt: now, updatedAt: now };
-    db().stays.unshift(s);
-    stayListedNote(s, 'listed');
-    store.save();
+    await store.createStay(s);
+    await stayListedNote(s, 'listed', me.name);
     broadcast('stays', { id: s.id });
     broadcast('owners', {}, (u) => u?.role === 'admin');
-    return json(res, 201, fullStay(s));
+    return json(res, 201, fullStay(s, new Map([[me.id, me]]), 0));
   }
   const stayEdit = p.match(/^\/api\/host\/stays\/([\w-]+)$/);
   if (stayEdit && (m === 'PUT' || m === 'PATCH')) {
     if (!need('host')) return;
-    const s = stayById(stayEdit[1]);
+    const s = await store.getStayById(stayEdit[1]);
     if (!s || s.hostId !== me.id) return json(res, 404, { error: 'Homestay not found.' });
     const b = await body(2e5); if (!b) return;
+    let patch;
     if (m === 'PATCH') { // show / hide only
-      s.active = Boolean(b.active);
+      patch = { active: Boolean(b.active), updatedAt: new Date().toISOString() };
     } else {
       const { v, e } = validateStay(b);
       if (Object.keys(e).length) return json(res, 422, { error: 'Please check the highlighted fields.', errors: e });
-      Object.assign(s, v);
-      if (typeof b.active === 'boolean') s.active = b.active;
+      patch = { ...v, updatedAt: new Date().toISOString() };
+      if (typeof b.active === 'boolean') patch.active = b.active;
     }
-    s.updatedAt = new Date().toISOString();
-    store.save();
+    const updated = await store.updateStay(s.id, patch);
+    const bkList = await store.listBookings({ stayId: s.id });
     broadcast('stays', { id: s.id });
     broadcast('owners', {}, (u) => u?.role === 'admin');
-    return json(res, 200, fullStay(s));
+    return json(res, 200, fullStay(updated, new Map([[me.id, me]]), bkList.length));
   }
 
   if (p === '/api/uploads' && m === 'POST') {
@@ -366,25 +466,42 @@ async function api(req, res, url) {
   }
 
   // ----- admin -----
-  if (p === '/api/notifications' && m === 'GET') { if (!need('admin')) return; return json(res, 200, db().notifications); }
+  if (p === '/api/notifications' && m === 'GET') {
+    if (!need('admin')) return;
+    return json(res, 200, await store.listNotifications());
+  }
   if (p === '/api/notifications/read' && m === 'POST') {
     if (!need('admin')) return;
-    db().notifications.forEach((n) => { n.read = true; });
-    store.save();
+    await store.markAllNotificationsRead();
     broadcast('notifications-read', {}, (u) => u?.role === 'admin');
     return json(res, 200, { ok: true });
   }
   if (p === '/api/messages' && m === 'GET') {
     if (!need('admin', 'host')) return;
-    const list = me.role === 'admin' ? db().messages : db().messages.filter((x) => stayById(db().bookings.find((b) => b.id === x.bookingId)?.stayId)?.hostId === me.id);
-    return json(res, 200, list);
+    const msgs = await store.listMessages();
+    if (me.role === 'admin') return json(res, 200, msgs);
+    const [bookings, stays] = await Promise.all([store.listBookings(), store.listStays({ hostId: me.id })]);
+    const myStayIds = new Set(stays.map((s) => s.id));
+    const bkStay = new Map(bookings.map((b) => [b.id, b.stayId]));
+    return json(res, 200, msgs.filter((x) => myStayIds.has(bkStay.get(x.bookingId))));
   }
   if (p === '/api/admin/owners' && m === 'GET') {
     if (!need('admin')) return;
-    const owners = db().users.filter((u) => u.role === 'host').map((u) => {
-      const stays = db().stays.filter((s) => s.hostId === u.id).map((s) => {
-        const bk = db().bookings.filter((b) => b.stayId === s.id);
-        return { ...fullStay(s), accepted: bk.filter((b) => b.status === 'accepted').length, pending: bk.filter((b) => b.status === 'pending').length, value: bk.filter((b) => b.status === 'accepted').reduce((t, b) => t + b.total, 0) };
+    const [hosts, allStays, allBookings] = await Promise.all([
+      store.listUsersByRole('host'),
+      store.listStays(),
+      store.listBookings(),
+    ]);
+    const userMap = new Map(hosts.map((u) => [u.id, u]));
+    const owners = hosts.map((u) => {
+      const stays = allStays.filter((s) => s.hostId === u.id).map((s) => {
+        const bk = allBookings.filter((b) => b.stayId === s.id);
+        return {
+          ...fullStay(s, userMap, bk.length),
+          accepted: bk.filter((b) => b.status === 'accepted').length,
+          pending: bk.filter((b) => b.status === 'pending').length,
+          value: bk.filter((b) => b.status === 'accepted').reduce((t, b) => t + b.total, 0),
+        };
       });
       return { ...auth.publicUser(u), stays, value: stays.reduce((t, s) => t + s.value, 0), bookings: stays.reduce((t, s) => t + s.bookings, 0) };
     });
@@ -399,10 +516,10 @@ const PAGES = { '/': 'index.html', '/login': 'login.html', '/host': 'host.html',
 const HOME = { guest: '/', host: '/host', admin: '/admin' };
 const GATES = { '/host': 'host', '/admin': 'admin' };
 
-function serveStatic(req, res, url) {
+async function serveStatic(req, res, url) {
   const gate = GATES[url.pathname];
   if (gate) {
-    const me = auth.currentUser(req);
+    const me = await auth.currentUser(req);
     const to = !me ? `/login?next=${encodeURIComponent(url.pathname)}` : me.role !== gate ? HOME[me.role] : null;
     if (to) { res.writeHead(302, { Location: to }); return res.end(); }
   }
@@ -417,19 +534,37 @@ function serveStatic(req, res, url) {
   });
 }
 
-http.createServer((req, res) => {
-  const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
-  if (url.pathname.startsWith('/api/')) {
-    api(req, res, url).catch((err) => { console.error(err); if (!res.headersSent) json(res, 500, { error: 'Something went wrong on our side.' }); });
-  } else {
-    serveStatic(req, res, url);
+async function start() {
+  try {
+    initFirebase();
+    await firstRun();
+  } catch (err) {
+    console.error('Failed to start StayEaze:', err.message);
+    process.exit(1);
   }
-}).listen(PORT, () => {
-  console.log(`StayEaze running:
+
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+    if (url.pathname.startsWith('/api/')) {
+      api(req, res, url).catch((err) => { console.error(err); if (!res.headersSent) json(res, 500, { error: 'Something went wrong on our side.' }); });
+    } else {
+      serveStatic(req, res, url).catch((err) => { console.error(err); if (!res.headersSent) { res.writeHead(500); res.end('Server error'); } });
+    }
+  });
+
+  server.listen(PORT, () => {
+    console.log(`StayEaze running (Cloud Firestore):
   Guest  http://localhost:${PORT}/
   Login  http://localhost:${PORT}/login
   Host   http://localhost:${PORT}/host
   Admin  http://localhost:${PORT}/admin
   WhatsApp: ${whatsapp.live() ? 'LIVE (Meta Cloud API)' : 'simulated (set WHATSAPP_* env vars to send for real)'}
   Demo logins are listed at the top of server/seed.js`);
-});
+  });
+}
+
+if (require.main === module) {
+  start();
+}
+
+module.exports = { start, firstRun };

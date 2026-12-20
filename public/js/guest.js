@@ -458,6 +458,7 @@ function openStay(id, card) {
             <label class="field" data-f="phone"><span>WhatsApp number</span><input class="input" name="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="+91 98765 43210" value="${esc(me.phone ? prettyPhone(me.phone) : '')}" required></label>
             <label class="field" data-f="note"><span>Message to the host (optional)</span><textarea class="input" name="note" rows="2" placeholder="Arrival time, special requests"></textarea></label>` : ''}
             <div class="total" id="total" hidden><span></span><span></span></div>
+            <p class="fine loyalty-est" id="loyaltyEst" hidden></p>
             <div class="form-err" id="formErr" hidden></div>
             ${canBook ? '<button class="btn accent lg block" type="submit" id="bookBtn">Request to book</button>'
               : state.me ? `<p class="login-ask">You're logged in as a ${me.role === 'host' ? 'homestay owner' : 'admin'}. Use a guest account to book.</p>`
@@ -487,12 +488,21 @@ function openStay(id, card) {
 function wireBooking(s, c) {
   const form = $('#bookForm');
   const total = $('#total');
+  const loyaltyEst = $('#loyaltyEst');
   const update = () => {
     const n = nights(form.checkIn.value, form.checkOut.value);
     total.hidden = n < minNights(s);
+    if (loyaltyEst) loyaltyEst.hidden = true;
     if (n >= minNights(s)) {
+      const sub = costFor(s, n);
       total.children[0].textContent = s.unit === 'month' ? `${inr(s.price)} a month × ${n} days` : `${inr(s.price)} × ${n} night${n > 1 ? 's' : ''}`;
-      total.children[1].textContent = inr(costFor(s, n));
+      total.children[1].textContent = inr(sub);
+      const loy = state.me?.role === 'guest' ? guestLoyalty() : null;
+      if (loyaltyEst && loy?.eligible) {
+        const disc = Math.round(sub * 0.1);
+        loyaltyEst.textContent = `Loyalty milestone (#${loy.nextNumber}): 10% off (−${inr(disc)} → ${inr(sub - disc)}) will be applied if the host accepts.`;
+        loyaltyEst.hidden = false;
+      }
       total.animate?.([{ opacity: 0.4, transform: 'translateY(4px)' }, { opacity: 1, transform: 'none' }], { duration: 300 });
     }
   };
@@ -537,6 +547,15 @@ function wireBooking(s, c) {
 }
 
 // ---------------- my trips ----------------
+function guestLoyalty() {
+  const completedCount = state.trips.filter((t) => t.completed).length;
+  const claimed = new Set(state.trips.filter((t) => t.status === 'accepted' && Number(t.loyaltyMilestone) > 0).map((t) => Number(t.loyaltyMilestone)));
+  const nextNumber = completedCount + 1;
+  const eligible = nextNumber % 5 === 0 && !claimed.has(nextNumber);
+  const progress = completedCount % 5;
+  return { completedCount, nextNumber, eligible, progress };
+}
+
 async function loadTrips() {
   if (state.me?.role === 'guest') {
     try { state.trips = await api('/api/bookings'); } catch { state.trips = []; }
@@ -549,6 +568,22 @@ function renderTrips(flashId) {
   count.hidden = state.trips.length === 0;
   if (count.textContent !== String(state.trips.length)) { count.textContent = state.trips.length; count.classList.remove('bump'); count.offsetWidth; count.classList.add('bump'); }
   $('#trips').hidden = false;
+  let bar = $('#loyaltyBar');
+  if (state.me?.role === 'guest') {
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.id = 'loyaltyBar';
+      bar.className = 'loyalty-bar';
+      list.before(bar);
+    }
+    const { completedCount, eligible, progress } = guestLoyalty();
+    const toNext = 5 - progress;
+    bar.innerHTML = `<span><b>${completedCount}</b> completed booking${completedCount === 1 ? '' : 's'}</span>` +
+      `<span>${eligible ? 'Milestone reached: your next accepted booking gets <b>10% off</b>!' : `${progress}/5 toward your next 10% loyalty reward (${toNext} more completed stay${toNext === 1 ? '' : 's'})`}</span>`;
+    bar.hidden = false;
+  } else if (bar) {
+    bar.hidden = true;
+  }
   if (!state.me) {
     list.innerHTML = `<div class="empty">${icon('calendar')}Log in to see your requests and bookings.<div style="margin-top:14px"><a class="btn sm" href="${loginUrl('#trips')}">Log in</a></div></div>`;
     return;
@@ -563,16 +598,22 @@ function renderTrips(flashId) {
     accepted: 'Confirmed. Check WhatsApp for your booking details and payment QR.',
     rejected: 'The host couldn’t take this one. Try other dates or another stay.',
   };
-  list.innerHTML = state.trips.map((t) => `
+  list.innerHTML = state.trips.map((t) => {
+    const priceHtml = t.discountPercent > 0
+      ? `<s>${inr(t.originalTotal)}</s> −${inr(t.discountAmount)} (${t.discountPercent}% loyalty) · <b>${inr(t.total)}</b>`
+      : inr(t.total);
+    const pillText = t.completed ? 'Completed' : label[t.status];
+    return `
     <div class="trip ${t.id === flashId ? 'flash' : ''}" data-key="${t.id}">
       <img src="${t.stay?.image?.replace('w=1200', 'w=300') || ''}" alt="" data-fallback>
       <div>
         <b>${esc(t.stay?.title || 'Stay')}</b>
-        <div class="meta">${esc(t.city?.name || '')} · ${fmtDate(t.checkIn)} to ${fmtDate(t.checkOut)} · ${t.guests} guest${t.guests > 1 ? 's' : ''} · ${inr(t.total)} · ${esc(t.code)}</div>
+        <div class="meta">${esc(t.city?.name || '')} · ${fmtDate(t.checkIn)} to ${fmtDate(t.checkOut)} · ${t.guests} guest${t.guests > 1 ? 's' : ''} · ${priceHtml} · ${esc(t.code)}</div>
         <div class="msg">${msg[t.status]}${t.hostNote ? ` Host: “${esc(t.hostNote)}”` : ''}</div>
         ${t.stay?.address ? `<div class="addr">${icon('pin')}${esc(t.stay.address)}${t.stay.mapUrl ? ` · <a href="${esc(t.stay.mapUrl)}" target="_blank" rel="noopener">Open map</a>` : ''}</div>` : ''}
       </div>
-      <span class="pill ${t.status}">${label[t.status]}</span>
-    </div>`).join('');
+      <span class="pill ${t.status}">${pillText}</span>
+    </div>`;
+  }).join('');
   imgFallback(list);
 }

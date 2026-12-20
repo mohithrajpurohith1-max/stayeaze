@@ -6,7 +6,19 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
+    "migrate": "node scripts/migrate-json-to-firestore.js",
+    "test": "node scripts/test-workflows.js",
+    "test:emulator": "firebase emulators:exec --project demo-stayeaze-test --only firestore \"node scripts/test-workflows.js\"",
     "reset": "node -e \"require('fs').rmSync('data/db.json',{force:true});console.log('Data cleared. Uploaded photos in public/uploads were kept.')\""
   },
-  "engines": { "node": ">=18" }
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "dotenv": "^18.0.10",
+    "firebase-admin": "^14.7.0"
+  },
+  "devDependencies": {
+    "firebase-tools": "^16.0.1"
+  }
 }

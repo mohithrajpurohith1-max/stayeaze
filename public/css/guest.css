@@ -252,6 +252,8 @@
 
 /* ---------- trips ---------- */
 .trips { padding: 96px 0 110px; scroll-margin-top: 140px; }
+.loyalty-bar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px 16px; margin-bottom: 14px; border-radius: 14px; background: var(--sunk); font-size: 14px; color: var(--ink-2); }
+.loyalty-est { color: var(--accent-ink); font-weight: 500; margin-top: 6px; }
 .trip-list { display: grid; gap: 14px; }
 .trip {
   display: grid; grid-template-columns: 96px 1fr auto; gap: 18px; align-items: center;

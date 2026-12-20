@@ -1,6 +1,6 @@
 # StayEaze: stays booking site
 
-Four pages, one small Node server, no dependencies to install.
+Four pages, one Node.js server backed by **Firebase Cloud Firestore** (via Firebase Admin SDK).
 
 | Page  | URL                          | Who it's for                                                        |
 |-------|------------------------------|---------------------------------------------------------------------|
@@ -9,13 +9,80 @@ Four pages, one small Node server, no dependencies to install.
 | Host  | http://localhost:3000/host   | Owners: answer requests, add and edit their own homestays           |
 | Admin | http://localhost:3000/admin  | Notifications, bookings, WhatsApp outbox, owners and homestays list |
 
-## Run it
+## Firebase & Firestore Setup
 
+1. In the [Firebase Console](https://console.firebase.google.com/), open your project and enable **Cloud Firestore** (create a Firestore database in Native mode).
+2. Generate a Service Account key: **Project Settings > Service accounts > Generate new private key**.
+   - Never commit the downloaded JSON file or paste secrets into frontend code.
+3. Deploy or apply [firestore.rules](firestore.rules) so direct client access to Firestore is denied (`allow read, write: if false;`). All database access goes through the Node.js backend using the Firebase Admin SDK.
+
+## Environment Variables
+
+Copy `.env.example` to `.env` and fill in your Firebase Admin credentials:
+
+```env
+PORT=3000
+PUBLIC_BASE_URL=
+ADMIN_PASSWORD=
+
+FIREBASE_PROJECT_ID=your-project-id
+FIREBASE_CLIENT_EMAIL=firebase-adminsdk-xxxxx@your-project-id.iam.gserviceaccount.com
+FIREBASE_PRIVATE_KEY="-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----\n"
 ```
+
+Keep `.env` out of version control (`.gitignore` already excludes `.env` and service account JSON files).
+
+## Local Development
+
+```bash
+npm install
 npm start
 ```
 
-Needs Node 18 or newer. Data is saved to `data/db.json` and uploaded photos to `public/uploads/`. Run `npm run reset` to clear all data; the sample stays and demo accounts come back on the next start.
+Needs Node 18 or newer. Uploaded photos are stored in `public/uploads/`. On first start against an empty Firestore database, demo accounts and sample stays from `server/seed.js` are seeded automatically.
+
+## Migrating Existing `data/db.json` to Firestore
+
+If you have existing data in `data/db.json`:
+
+```bash
+npm run migrate
+```
+
+The script (`scripts/migrate-json-to-firestore.js`) validates `data/db.json`, imports `users`, `sessions`, `stays`, `bookings`, `notifications`, `messages`, and `meta/seed` into Firestore in batches, skips any documents that already exist (safe to re-run), verifies record counts, and leaves `data/db.json` untouched.
+
+## Firestore Collections
+
+- `users`: Guest, host, and admin accounts (doc ID: `user.id`, scrypt password hashes).
+- `sessions`: Active session tokens (doc ID: SHA-256 token `hash`).
+- `stays`: Property listings (doc ID: `stay.id`).
+- `bookings`: Booking requests and decisions (doc ID: `booking.id`, overlap-checked via Firestore transactions).
+- `notifications`: Admin notifications (doc ID: `notification.id`).
+- `messages`: WhatsApp outbox records (doc ID: `message.id`).
+- `meta`: Seeding metadata (`meta/seed`).
+
+## Testing (Firebase Emulator Suite)
+
+Tests run exclusively against an isolated **Firebase Firestore Emulator** (`demo-stayeaze-test` on `127.0.0.1:8085`) and refuse to run against the production project (`stayeaze-b0bc8`) or fall back to live Firestore.
+
+Start the Firestore Emulator in one terminal, then run the test suite:
+
+```bash
+firebase emulators:start --only firestore
+npm test
+```
+
+Or run both in one command with Firebase CLI:
+
+```bash
+npm run test:emulator
+```
+
+Run syntax checks with:
+
+```bash
+node --check server.js
+```
 
 ## Accounts
 
@@ -32,66 +99,47 @@ Owners add or edit a homestay with: photos (up to 12, drag to reorder, first is 
 
 What guests see: everything except the owner's phone number. The full address and map link are shown to the guest only after the host accepts (in My trips and in the WhatsApp confirmation).
 
-The admin page's **Owners and homestays** tab lists every owner (account phone, email, join date, totals) and, under each, their homestays with full address and the private owner contact.
-
-## Kinds of stay
-
-Every listing has a kind of stay: Homestays, PG and co-living, Long-term rentals, Villas, Beach stays, Serviced apartments or Farmstays. The home page has a "Stay your way" section listing them, and the stays list has filter buttons for each kind (they combine with the city filter).
-
-PG and co-living and Long-term rentals are **priced per month**. Guests must book at least 30 days, and the total is the monthly rent charged by the day (rent × days ÷ 30). Owners choose the kind of stay in the host page editor; the list of kinds is in `server/seed.js` (`categories`).
-
 ## How the booking flow works
 
 1. A logged-in guest picks a stay and sends a request (dates, guests, WhatsApp number).
 2. The admin page gets a **New stay request** notification instantly, and the request appears on that owner's host page only.
-3. The host accepts or declines.
+3. The host accepts or declines. Overlapping accepted bookings are prevented atomically using Firestore transactions.
 4. The **same** admin notification updates to Accepted or Declined (it moves to the top and flashes).
-5. The guest gets a WhatsApp message from the business number:
-   - Accepted: booking details, the address, plus your payment QR image.
-   - Declined: a short note, including the host's note if they wrote one.
-6. The guest's **My trips** section updates live.
-
-Admin also gets notifications when a new owner signs up and when a homestay is listed. Live updates use Server-Sent Events, and each person only receives events they're allowed to see.
-
-## Your payment QR
-
-Put your QR image at `public/assets/payment-qr.png` (or `.jpg`). It's picked up automatically and replaces the sample placeholder. Use PNG or JPG: WhatsApp doesn't accept SVG images.
+5. The guest gets a WhatsApp message from the business number (simulated unless Meta Cloud API env vars are configured).
+6. The guest's **My trips** section updates live via Server-Sent Events (SSE).
 
 ## Turning on real WhatsApp messages
 
-Right now messages are **simulated**: they're built exactly as they'd be sent and shown on the admin and host pages, but not delivered. To send for real through the Meta WhatsApp Cloud API, set these environment variables before starting:
+Right now messages are **simulated**: they're built exactly as they'd be sent and shown on the admin and host pages, but not delivered. To send for real through the Meta WhatsApp Cloud API, set these environment variables in `.env`:
 
+```env
+WHATSAPP_TOKEN=...
+WHATSAPP_PHONE_NUMBER_ID=...
+PUBLIC_BASE_URL=https://your-domain.com
+BUSINESS_WHATSAPP="+91 98450 00000"
 ```
-WHATSAPP_TOKEN=...              # permanent access token (Meta Business > System users)
-WHATSAPP_PHONE_NUMBER_ID=...    # ID of your business phone number
-PUBLIC_BASE_URL=https://your-domain.com   # public URL so Meta can fetch the QR image
-BUSINESS_WHATSAPP="+91 98450 00000"       # shown as the sender on previews
-```
 
-On Windows PowerShell, for example: `$env:WHATSAPP_TOKEN="..."; npm start`
+## Deployment Considerations
 
-Important: WhatsApp only allows free-form messages within 24 hours of the guest last messaging you. For messages you start (which a booking confirmation usually is), Meta requires an **approved message template**. Create a template with an image header and body variables (name, stay, dates, total, booking ID), then change the request body in `server/whatsapp.js` to `type: "template"`.
-
-## Before going live
-
-- Change the admin password (`ADMIN_PASSWORD`) and remove the demo host accounts from `data/db.json`, or start with `npm run reset` after editing `server/seed.js`.
-- Serve the site over **https** (set `PUBLIC_BASE_URL=https://...` so the login cookie is marked Secure).
-- There is no "forgot password" yet; an admin would need to reset it by hand.
-- Replace the sample listings and photos in `server/seed.js` with your own, or remove them and let owners add theirs.
-- `data/db.json` is fine for a small site. Move to a real database (SQLite, Postgres) if traffic grows.
+- Serve over HTTPS and set `PUBLIC_BASE_URL=https://...` so session cookies are marked `Secure`.
+- Set `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY`, and a strong `ADMIN_PASSWORD` in your hosting platform's secret manager.
+- Apply `firestore.rules` to lock down direct client access to Firestore.
+- `public/uploads/` stores uploaded photos on local disk; for multi-instance or ephemeral-disk hosting, consider moving image uploads to object storage (such as Firebase Storage).
 
 ## Files
 
 ```
-server.js            HTTP server, API, permissions, live events
-server/auth.js       passwords, sessions, login limits
-server/seed.js       cities, demo accounts, sample stays (first start only)
-server/store.js      JSON file storage
-server/whatsapp.js   message text, QR, Meta Cloud API sender
-public/index.html    guest page       public/js/guest.js
-public/login.html    login / sign up  public/js/login.js
-public/host.html     host page        public/js/host.js
-public/admin.html    admin page       public/js/admin.js
-public/css/          styles (base.css is shared)
-public/fonts/        Figtree (SIL Open Font License, see OFL.txt)
+server.js                          HTTP server, API, permissions, live events
+server/firebase.js                 Firebase Admin SDK initialization
+server/store.js                    Cloud Firestore data-access layer
+server/auth.js                     passwords, sessions, login limits
+server/seed.js                     cities, demo accounts, sample stays
+server/whatsapp.js                 message text, QR, Meta Cloud API sender
+scripts/migrate-json-to-firestore.js  idempotent JSON-to-Firestore migration
+scripts/test-workflows.js          end-to-end Firestore workflow tests
+firestore.rules                    deny-all client Firestore security rules
+public/index.html                  guest page       public/js/guest.js
+public/login.html                  login / sign up  public/js/login.js
+public/host.html                   host page        public/js/host.js
+public/admin.html                  admin page       public/js/admin.js
 ```
