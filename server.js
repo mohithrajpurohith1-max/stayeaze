@@ -11,6 +11,7 @@ const seed = require('./server/seed');
 const store = require('./server/store');
 const auth = require('./server/auth');
 const whatsapp = require('./server/whatsapp');
+const storage = require('./server/storage');
 
 const { cities, categories } = seed;
 const PORT = Number(process.env.PORT) || 3000;
@@ -27,7 +28,9 @@ const MIN_MONTHLY_NIGHTS = 30;
 
 // ---------- first run: demo accounts and sample stays ----------
 async function firstRun() {
-  fs.mkdirSync(UPLOADS, { recursive: true });
+  if (!process.env.VERCEL) {
+    try { fs.mkdirSync(UPLOADS, { recursive: true }); } catch { /* read-only fs */ }
+  }
   const now = new Date().toISOString();
 
   const existingUsers = await store.listUsers();
@@ -87,6 +90,9 @@ const json = (res, code, data) => {
   res.end(JSON.stringify(data));
 };
 const readBody = (req, limit = 1e5) => new Promise((resolve, reject) => {
+  if (req.body !== undefined && typeof req.body === 'object' && !Buffer.isBuffer(req.body)) {
+    return resolve(req.body);
+  }
   const ct = String(req.headers['content-type'] || '');
   if (!ct.includes('application/json')) return reject(new Error('Send JSON'));
   let raw = '';
@@ -214,7 +220,7 @@ async function api(req, res, url) {
     try { return await readBody(req, limit); } catch (err) { json(res, 400, { error: err.message === 'Too large' ? 'That file is too large.' : 'Could not read that request.' }); return null; }
   };
 
-  // ----- live events -----
+  // ----- live events (SSE for local dev) & Firestore-backed polling (/api/updates) -----
   if (p === '/api/events' && m === 'GET') {
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
     res.write('retry: 2000\n\n');
@@ -222,6 +228,71 @@ async function api(req, res, url) {
     clients.add(c);
     req.on('close', () => clients.delete(c));
     return;
+  }
+
+  if (p === '/api/updates' && m === 'GET') {
+    const serverTime = new Date().toISOString();
+    if (!me) {
+      const activeStays = await store.listStays({ activeOnly: true });
+      const staysSignature = activeStays.map((s) => `${s.id}:${s.updatedAt || ''}`).sort().join('|');
+      return json(res, 200, { serverTime, staysSignature });
+    }
+    if (me.role === 'guest') {
+      const [bookings, stays, users] = await Promise.all([
+        store.listBookings({ guestId: me.id }),
+        store.listStays(),
+        store.listUsers(),
+      ]);
+      const stayMap = new Map(stays.map((s) => [s.id, s]));
+      const userMap = new Map(users.map((u) => [u.id, u]));
+      const staysSignature = stays.filter((s) => s.active).map((s) => `${s.id}:${s.updatedAt || ''}`).sort().join('|');
+      return json(res, 200, {
+        serverTime,
+        staysSignature,
+        bookings: bookings.filter((b) => canSeeBooking(me, b, stayMap.get(b.stayId))).map((b) => enrich(b, me, stayMap.get(b.stayId), userMap)),
+      });
+    }
+    if (me.role === 'host') {
+      const [bookings, stays, users, msgs] = await Promise.all([
+        store.listBookings(),
+        store.listStays(),
+        store.listUsers(),
+        store.listMessages(),
+      ]);
+      const stayMap = new Map(stays.map((s) => [s.id, s]));
+      const userMap = new Map(users.map((u) => [u.id, u]));
+      const myBookings = bookings.filter((b) => canSeeBooking(me, b, stayMap.get(b.stayId)));
+      const myStayIds = new Set(stays.filter((s) => s.hostId === me.id).map((s) => s.id));
+      const bkStay = new Map(bookings.map((b) => [b.id, b.stayId]));
+      return json(res, 200, {
+        serverTime,
+        bookings: myBookings.map((b) => enrich(b, me, stayMap.get(b.stayId), userMap)),
+        messages: msgs.filter((x) => myStayIds.has(bkStay.get(x.bookingId))),
+      });
+    }
+    if (me.role === 'admin') {
+      const [bookings, stays, users, notifications, messages] = await Promise.all([
+        store.listBookings(),
+        store.listStays(),
+        store.listUsers(),
+        store.listNotifications(),
+        store.listMessages(),
+      ]);
+      const stayMap = new Map(stays.map((s) => [s.id, s]));
+      const userMap = new Map(users.map((u) => [u.id, u]));
+      const ownersSignature = [
+        ...users.filter((u) => u.role === 'host').map((u) => `${u.id}:${u.createdAt || ''}`),
+        ...stays.map((s) => `${s.id}:${s.updatedAt || ''}:${s.active}`),
+      ].sort().join('|');
+      return json(res, 200, {
+        serverTime,
+        bookings: bookings.map((b) => enrich(b, me, stayMap.get(b.stayId), userMap)),
+        notifications,
+        messages,
+        ownersSignature,
+      });
+    }
+    return json(res, 200, { serverTime });
   }
 
   // ----- auth -----
@@ -456,13 +527,12 @@ async function api(req, res, url) {
   if (p === '/api/uploads' && m === 'POST') {
     if (!need('host')) return;
     const b = await body(12e6); if (!b) return;
-    const match = /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/.exec(String(b.dataUrl || ''));
-    if (!match) return json(res, 400, { error: 'Upload a JPG, PNG or WebP image.' });
-    const buf = Buffer.from(match[2], 'base64');
-    if (buf.length > 8e6) return json(res, 400, { error: 'Images must be under 8 MB.' });
-    const name = `${crypto.randomBytes(12).toString('hex')}.${match[1] === 'jpeg' ? 'jpg' : match[1]}`;
-    fs.writeFileSync(path.join(UPLOADS, name), buf);
-    return json(res, 201, { url: `/uploads/${name}` });
+    try {
+      const saved = await storage.saveImage(b.dataUrl);
+      return json(res, 201, saved);
+    } catch (err) {
+      return json(res, err.status || 400, { error: err.message || 'Could not upload image.' });
+    }
   }
 
   // ----- admin -----
@@ -514,7 +584,7 @@ async function api(req, res, url) {
 // ---------- pages and static files ----------
 const PAGES = { '/': 'index.html', '/login': 'login.html', '/host': 'host.html', '/admin': 'admin.html' };
 const HOME = { guest: '/', host: '/host', admin: '/admin' };
-const GATES = { '/host': 'host', '/admin': 'admin' };
+const GATES = { '/host': 'host', '/host.html': 'host', '/admin': 'admin', '/admin.html': 'admin' };
 
 async function serveStatic(req, res, url) {
   const gate = GATES[url.pathname];
@@ -525,31 +595,67 @@ async function serveStatic(req, res, url) {
   }
   const rel = PAGES[url.pathname] || decodeURIComponent(url.pathname).replace(/^\/+/, '');
   const file = path.normalize(path.join(PUBLIC, rel));
-  if (!file.startsWith(PUBLIC)) { res.writeHead(403); return res.end(); }
-  fs.readFile(file, (err, data) => {
-    if (err) { res.writeHead(404, { 'Content-Type': 'text/plain' }); return res.end('Not found'); }
+  if (file !== PUBLIC && !file.startsWith(PUBLIC + path.sep)) { res.writeHead(403); return res.end(); }
+  try {
+    const data = await fs.promises.readFile(file);
     const headers = { 'Content-Type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream', 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' };
     res.writeHead(200, headers);
     res.end(data);
+  } catch {
+    res.writeHead(404, { 'Content-Type': 'text/plain' });
+    res.end('Not found');
+  }
+}
+
+let initPromise = null;
+async function ensureInitialized() {
+  if (!initPromise) {
+    initPromise = (async () => {
+      initFirebase();
+      await firstRun();
+    })().catch((err) => {
+      initPromise = null;
+      throw err;
+    });
+  }
+  return initPromise;
+}
+
+async function handleRequest(req, res) {
+  const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+  try {
+    await ensureInitialized();
+  } catch (err) {
+    console.error('Initialization failed:', err.message);
+    if (url.pathname.startsWith('/api/')) {
+      return json(res, 503, { error: 'Service unavailable: Firebase configuration error.' });
+    }
+    res.writeHead(503, { 'Content-Type': 'text/plain; charset=utf-8' });
+    return res.end('Service unavailable.');
+  }
+
+  if (url.pathname.startsWith('/api/')) {
+    return api(req, res, url).catch((err) => {
+      console.error(err);
+      if (!res.headersSent) json(res, 500, { error: 'Something went wrong on our side.' });
+    });
+  }
+  return serveStatic(req, res, url).catch((err) => {
+    console.error(err);
+    if (!res.headersSent) { res.writeHead(500); res.end('Server error'); }
   });
 }
 
 async function start() {
   try {
-    initFirebase();
-    await firstRun();
+    await ensureInitialized();
   } catch (err) {
     console.error('Failed to start StayEaze:', err.message);
     process.exit(1);
   }
 
   const server = http.createServer((req, res) => {
-    const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
-    if (url.pathname.startsWith('/api/')) {
-      api(req, res, url).catch((err) => { console.error(err); if (!res.headersSent) json(res, 500, { error: 'Something went wrong on our side.' }); });
-    } else {
-      serveStatic(req, res, url).catch((err) => { console.error(err); if (!res.headersSent) { res.writeHead(500); res.end('Server error'); } });
-    }
+    handleRequest(req, res);
   });
 
   server.listen(PORT, () => {
@@ -567,4 +673,4 @@ if (require.main === module) {
   start();
 }
 
-module.exports = { start, firstRun };
+module.exports = { start, firstRun, ensureInitialized, handleRequest };

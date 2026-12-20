@@ -385,7 +385,8 @@ function renderPhotos() {
   renderPreview();
 }
 
-// Resize in the browser so uploads stay small.
+// Resize in the browser so uploads stay safely below Vercel's 4.5 MB body limit.
+const MAX_UPLOAD_DATA_URL_LEN = 4_000_000;
 async function shrink(file) {
   const bmp = await createImageBitmap(file);
   const scale = Math.min(1, 1800 / Math.max(bmp.width, bmp.height));
@@ -393,7 +394,11 @@ async function shrink(file) {
   c.width = Math.round(bmp.width * scale);
   c.height = Math.round(bmp.height * scale);
   c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
-  return c.toDataURL('image/jpeg', 0.85);
+  for (const q of [0.85, 0.72, 0.58]) {
+    const out = c.toDataURL('image/jpeg', q);
+    if (out.length <= MAX_UPLOAD_DATA_URL_LEN) return out;
+  }
+  throw new Error('Image is too large even after compression. Choose a smaller photo.');
 }
 
 async function addFiles(files) {

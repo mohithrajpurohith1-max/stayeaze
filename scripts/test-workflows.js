@@ -654,8 +654,63 @@ async function main() {
     assert.strictEqual(meMultiAfter.data.loyalty.eligible, false);
     assert.strictEqual(meMultiAfter.data.loyalty.nextNumber, 6);
 
-    // 18. Persistence across server restart
-    console.log('18. Testing persistence across server restart...');
+    // 18. Static pages, role gates, local image upload, and /api/updates polling
+    console.log('18. Testing page routes, static assets, local upload, and /api/updates polling...');
+    for (const staticPath of ['/', '/login', '/css/base.css', '/js/common.js', '/assets/favicon.svg']) {
+      const r = await anon.req('GET', staticPath);
+      assert.strictEqual(r.status, 200, `Expected 200 for ${staticPath}, got ${r.status}`);
+    }
+    for (const p of ['/host', '/host.html', '/admin', '/admin.html']) {
+      const rAnon = await anon.req('GET', p);
+      assert.strictEqual(rAnon.status, 302, `Unauthenticated ${p} should redirect to /login`);
+      assert(rAnon.headers.get('location')?.startsWith('/login?next='), `${p} should redirect to /login`);
+      const rGuest = await guest1.req('GET', p);
+      assert.strictEqual(rGuest.status, 302, `Guest ${p} should redirect to /`);
+      assert.strictEqual(rGuest.headers.get('location'), '/');
+    }
+    for (const p of ['/host', '/host.html']) {
+      assert.strictEqual((await host1.req('GET', p)).status, 200, `Authenticated host ${p} should return 200`);
+      const rAdmin = await admin.req('GET', p);
+      assert.strictEqual(rAdmin.status, 302, `Admin ${p} should redirect to /admin`);
+      assert.strictEqual(rAdmin.headers.get('location'), '/admin');
+    }
+    for (const p of ['/admin', '/admin.html']) {
+      assert.strictEqual((await admin.req('GET', p)).status, 200, `Authenticated admin ${p} should return 200`);
+      const rHost = await host1.req('GET', p);
+      assert.strictEqual(rHost.status, 302, `Host ${p} should redirect to /host`);
+      assert.strictEqual(rHost.headers.get('location'), '/host');
+    }
+
+    // Local image upload (1x1 PNG) and cleanup
+    const tinyPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+    const upRes = await host1.req('POST', '/api/uploads', { dataUrl: tinyPng });
+    assert.strictEqual(upRes.status, 201, `Upload failed: ${JSON.stringify(upRes.data)}`);
+    assert(upRes.data.url.startsWith('/uploads/'), 'Local upload should return /uploads/... URL');
+    const fs = require('fs');
+    const uploadedFile = path.join(__dirname, '..', 'public', upRes.data.url.replace(/^\/+/, ''));
+    assert(fs.existsSync(uploadedFile), 'Uploaded file should exist on disk in local mode');
+    fs.unlinkSync(uploadedFile);
+
+    // /api/updates polling role isolation
+    const [uAnon, uGuest, uHost, uAdmin] = await Promise.all([
+      anon.req('GET', '/api/updates'),
+      guest1.req('GET', '/api/updates'),
+      host1.req('GET', '/api/updates'),
+      admin.req('GET', '/api/updates'),
+    ]);
+    assert.strictEqual(uAnon.status, 200);
+    assert.strictEqual(uAnon.data.bookings, undefined, 'Anon /api/updates must not return bookings');
+    assert.strictEqual(uGuest.status, 200);
+    assert(Array.isArray(uGuest.data.bookings), 'Guest /api/updates should return own bookings');
+    assert.strictEqual(uGuest.data.notifications, undefined, 'Guest /api/updates must not return admin notifications');
+    assert.strictEqual(uHost.status, 200);
+    assert(Array.isArray(uHost.data.bookings) && Array.isArray(uHost.data.messages));
+    assert.strictEqual(uHost.data.notifications, undefined, 'Host /api/updates must not return admin notifications');
+    assert.strictEqual(uAdmin.status, 200);
+    assert(Array.isArray(uAdmin.data.notifications) && Array.isArray(uAdmin.data.bookings));
+
+    // 19. Persistence across server restart
+    console.log('19. Testing persistence across server restart...');
     serverProc.kill();
     await new Promise((r) => setTimeout(r, 800));
     serverProc = await startServerProcess();

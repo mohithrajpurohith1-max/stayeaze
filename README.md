@@ -119,12 +119,43 @@ PUBLIC_BASE_URL=https://your-domain.com
 BUSINESS_WHATSAPP="+91 98450 00000"
 ```
 
-## Deployment Considerations
+## Deploying to Vercel
 
-- Serve over HTTPS and set `PUBLIC_BASE_URL=https://...` so session cookies are marked `Secure`.
-- Set `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY`, and a strong `ADMIN_PASSWORD` in your hosting platform's secret manager.
-- Apply `firestore.rules` to lock down direct client access to Firestore.
-- `public/uploads/` stores uploaded photos on local disk; for multi-instance or ephemeral-disk hosting, consider moving image uploads to object storage (such as Firebase Storage).
+StayEaze is configured for zero-build-step deployment on Vercel using its existing GitHub repository (`main` branch).
+
+### 1. Vercel Project Settings
+- **Framework Preset:** Other (no frontend build step)
+- **Root Directory:** `.` (repository root)
+- **Region:** `bom1` (Mumbai, configured in `vercel.json` to sit close to Firestore)
+- **Function Routing (`vercel.json` & `api/index.js`):**
+  - `/api/*` routes to the shared serverless handler `api/index.js` (wrapping `server.js` without calling `server.listen()`).
+  - `/host` and `/admin` also route through `api/index.js` so server-side role/session gates and redirects are enforced on direct loads and page refreshes.
+  - `/` and `/login` (plus static assets under `public/css`, `public/js`, `public/assets`, `public/fonts`) are served directly as static files.
+
+### 2. Connect Vercel Blob (Persistent Image Uploads)
+Local disk (`public/uploads/`) is ephemeral on Vercel serverless functions, so production uploads use **Vercel Blob**:
+1. In your Vercel project, go to **Storage > Create Database > Blob** and connect it to the project.
+2. Vercel automatically adds `BLOB_READ_WRITE_TOKEN` to your project's Environment Variables.
+3. Locally (when `BLOB_READ_WRITE_TOKEN` is unset), uploads save to `public/uploads/`. On Vercel, `server/storage.js` uploads images to Vercel Blob and returns a public `https://` URL.
+
+### 3. Required Environment Variables in Vercel
+Add these in **Vercel > Project Settings > Environment Variables** (for Production/Preview):
+
+- `FIREBASE_PROJECT_ID` — Firebase project ID
+- `FIREBASE_CLIENT_EMAIL` — Service account email
+- `FIREBASE_PRIVATE_KEY` — Service account private key (with `\n` newlines)
+- `ADMIN_PASSWORD` — Admin account password
+- `PUBLIC_BASE_URL` — Your `https://...` Vercel production URL (ensures `Secure` cookies & WhatsApp QR URLs)
+- `BUSINESS_WHATSAPP` — Business display number (e.g. `+91 98450 00000`)
+- `BLOB_READ_WRITE_TOKEN` — Provided by Vercel Blob store
+- `WHATSAPP_TOKEN` *(optional)* — Meta Cloud API permanent token (leave empty for simulated mode)
+- `WHATSAPP_PHONE_NUMBER_ID` *(optional)* — Meta Cloud API phone number ID
+
+### 4. Notification Polling Behavior
+Because serverless functions do not share long-lived in-memory SSE connections across invocations, the frontend (`public/js/common.js`) polls `GET /api/updates` every 5 seconds, enforces the same role-based permissions, pauses when the browser tab is hidden, prevents overlapping requests, and cleans up on page unload. Local SSE (`/api/events`) remains available in `server.js` for local development.
+
+### 5. Firestore Security Rules
+Apply `firestore.rules` in the Firebase Console so direct client access to Firestore is denied (`allow read, write: if false;`).
 
 ## Files
 

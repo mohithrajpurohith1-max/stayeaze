@@ -35,7 +35,8 @@ async function createSession(res, userId) {
   const expires = Date.now() + SESSION_DAYS * 86400000;
   await store.createSessionRecord({ hash: sha(token), userId, expires });
   store.pruneExpiredSessions().catch(() => {});
-  const secure = process.env.PUBLIC_BASE_URL?.startsWith('https') ? '; Secure' : '';
+  const isHttps = process.env.PUBLIC_BASE_URL?.startsWith('https') || process.env.VERCEL === '1';
+  const secure = isHttps ? '; Secure' : '';
   res.setHeader('Set-Cookie', `${COOKIE}=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${SESSION_DAYS * 86400}${secure}`);
 }
 
@@ -44,7 +45,9 @@ async function destroySession(req, res) {
   if (token) {
     await store.deleteSession(sha(token));
   }
-  res.setHeader('Set-Cookie', `${COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0`);
+  const isHttps = process.env.PUBLIC_BASE_URL?.startsWith('https') || process.env.VERCEL === '1';
+  const secure = isHttps ? '; Secure' : '';
+  res.setHeader('Set-Cookie', `${COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0${secure}`);
 }
 
 async function currentUser(req) {

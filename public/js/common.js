@@ -30,17 +30,111 @@ export async function api(path, opts = {}) {
   return data;
 }
 
-// Live updates from the server. handlers: { booking, notification, message, ... }
-export function live(handlers, dotEl) {
-  let es;
-  const connect = () => {
-    es = new EventSource('/api/events');
-    es.onopen = () => dotEl?.classList.remove('off');
-    es.onerror = () => dotEl?.classList.add('off');
-    for (const [type, fn] of Object.entries(handlers)) es.addEventListener(type, (e) => fn(JSON.parse(e.data)));
+// Live updates via Firestore-backed polling (/api/updates) every 5s.
+// Pauses when the tab is hidden, prevents overlapping requests, and cleans up on unload.
+export function live(handlers, dotEl, intervalMs = 5000) {
+  let timer = null;
+  let stopped = false;
+  let inFlight = false;
+  let initialized = false;
+
+  const prevBookings = new Map();
+  const prevNotes = new Map();
+  const prevMessages = new Map();
+  let prevStaysSig = null;
+  let prevOwnersSig = null;
+
+  const poll = async () => {
+    if (stopped || inFlight || document.hidden) return;
+    inFlight = true;
+    try {
+      const data = await api('/api/updates');
+      dotEl?.classList.remove('off');
+
+      if (!initialized) {
+        if (Array.isArray(data.bookings)) data.bookings.forEach((b) => prevBookings.set(b.id, JSON.stringify(b)));
+        if (Array.isArray(data.notifications)) data.notifications.forEach((n) => prevNotes.set(n.id, { updatedAt: n.updatedAt, status: n.status, read: n.read }));
+        if (Array.isArray(data.messages)) data.messages.forEach((m) => prevMessages.set(m.id, JSON.stringify(m)));
+        if (data.staysSignature !== undefined) prevStaysSig = data.staysSignature;
+        if (data.ownersSignature !== undefined) prevOwnersSig = data.ownersSignature;
+        initialized = true;
+        return;
+      }
+
+      if (Array.isArray(data.bookings)) {
+        for (const b of data.bookings) {
+          const snap = JSON.stringify(b);
+          if (prevBookings.get(b.id) !== snap) {
+            prevBookings.set(b.id, snap);
+            handlers.booking?.(b);
+          }
+        }
+      }
+
+      if (Array.isArray(data.notifications)) {
+        let hadUnread = false;
+        for (const v of prevNotes.values()) if (!v.read) { hadUnread = true; break; }
+        let anyUnreadNow = false;
+        for (const n of data.notifications) {
+          if (!n.read) anyUnreadNow = true;
+          const prev = prevNotes.get(n.id);
+          if (!prev || prev.updatedAt !== n.updatedAt || prev.status !== n.status) {
+            prevNotes.set(n.id, { updatedAt: n.updatedAt, status: n.status, read: n.read });
+            handlers.notification?.(n);
+          } else {
+            prev.read = n.read;
+          }
+        }
+        if (hadUnread && !anyUnreadNow && data.notifications.length) {
+          handlers['notifications-read']?.({});
+        }
+      }
+
+      if (Array.isArray(data.messages)) {
+        for (const m of data.messages) {
+          const snap = JSON.stringify(m);
+          if (prevMessages.get(m.id) !== snap) {
+            prevMessages.set(m.id, snap);
+            handlers.message?.(m);
+          }
+        }
+      }
+
+      if (data.staysSignature !== undefined && data.staysSignature !== prevStaysSig) {
+        prevStaysSig = data.staysSignature;
+        handlers.stays?.({});
+      }
+
+      if (data.ownersSignature !== undefined && data.ownersSignature !== prevOwnersSig) {
+        prevOwnersSig = data.ownersSignature;
+        handlers.owners?.({});
+      }
+    } catch {
+      dotEl?.classList.add('off');
+    } finally {
+      inFlight = false;
+    }
   };
-  connect();
-  return () => es.close();
+
+  const onVis = () => {
+    if (!document.hidden && !stopped) poll();
+  };
+
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    clearInterval(timer);
+    document.removeEventListener('visibilitychange', onVis);
+    window.removeEventListener('pagehide', stop);
+    window.removeEventListener('beforeunload', stop);
+  };
+
+  document.addEventListener('visibilitychange', onVis);
+  window.addEventListener('pagehide', stop);
+  window.addEventListener('beforeunload', stop);
+  timer = setInterval(poll, intervalMs);
+  poll();
+  return stop;
 }
 
 // ---------- icons (one-colour line icons) ----------
