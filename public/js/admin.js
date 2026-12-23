@@ -1,14 +1,15 @@
 import { $, $$, api, esc, inr, fmtDate, ago, icon, toast, ripples, reveal, live, countTo, flip, openModal, closeModal, whatsappPreview, prettyPhone, reduceMotion, getMe, accountMenu, imgFallback } from './common.js';
 
-const state = { me: null, bookings: [], notes: [], messages: [], cities: [], config: {}, owners: [], feed: 'all', view: 'overview', open: new Set(), flash: new Set() };
+const state = { me: null, bookings: [], notes: [], messages: [], cities: [], config: {}, owners: [], adminStays: [], feed: 'all', approvalFilter: 'pending_review', view: 'overview', open: new Set(), flash: new Set() };
 
 init();
 async function init() {
   ripples();
   $('#bell').insertAdjacentHTML('afterbegin', icon('bell'));
   $('#msgModal .close').innerHTML = icon('close');
-  [state.me, state.bookings, state.notes, state.messages, state.cities, state.config, state.owners] = await Promise.all([
-    getMe(), api('/api/bookings'), api('/api/notifications'), api('/api/messages'), api('/api/cities'), api('/api/config'), api('/api/admin/owners'),
+  $('#reviewModal .close').innerHTML = icon('close');
+  [state.me, state.bookings, state.notes, state.messages, state.cities, state.config, state.owners, state.adminStays] = await Promise.all([
+    getMe(), api('/api/bookings'), api('/api/notifications'), api('/api/messages'), api('/api/cities'), api('/api/config'), api('/api/admin/owners'), api('/api/admin/stays'),
   ]);
   accountMenu($('#acct'), state.me, [{ href: '/', label: 'Guest site' }]);
   $('#oCity').insertAdjacentHTML('beforeend', state.cities.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join(''));
@@ -40,15 +41,30 @@ async function init() {
     moveThumb();
     renderFeed(true);
   });
+  $('#approvalTabs').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-ap]');
+    if (!b) return;
+    state.approvalFilter = b.dataset.ap;
+    $$('#approvalTabs [data-ap]').forEach((t) => t.setAttribute('aria-selected', String(t === b)));
+    moveThumb();
+    renderApprovals();
+  });
+  $('#approvalsList').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-review]');
+    if (btn) openStayReview(btn.dataset.review);
+  });
+  $('#reviewModal .close').onclick = () => closeModal($('#reviewModal'));
   $('#readAll').onclick = markRead;
   $('#bell').onclick = () => { $('#feedBox').scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' }); setTimeout(markRead, 600); };
   ['q', 'fCity', 'fStatus'].forEach((id) => $(`#${id}`).addEventListener('input', renderTable));
   addEventListener('resize', moveThumb);
   document.fonts?.ready.then(moveThumb);
   if (location.hash === '#owners') setView('owners', false);
+  if (location.hash === '#approvals') setView('approvals', false);
   addEventListener('scroll', () => $('#bar').classList.toggle('scrolled', scrollY > 6), { passive: true });
 
   renderAll(true);
+  renderApprovals();
   renderOwners();
   moveThumb();
   reveal();
@@ -76,7 +92,8 @@ async function init() {
 }
 
 function moveThumb() {
-  for (const tabs of [$('#feedTabs'), $('#views')]) {
+  for (const tabs of [$('#feedTabs'), $('#approvalTabs'), $('#views')]) {
+    if (!tabs) continue;
     const a = $('[aria-selected="true"]', tabs);
     const t = $('.thumb', tabs);
     if (!a || !t || !a.offsetWidth) continue;
@@ -90,18 +107,126 @@ function setView(view, push = true) {
   state.view = view;
   $$('#views [data-view]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.view === view)));
   $('#viewOverview').hidden = view !== 'overview';
+  $('#viewApprovals').hidden = view !== 'approvals';
   $('#viewOwners').hidden = view !== 'owners';
-  $('#pageTitle').textContent = view === 'owners' ? 'Owners and homestays' : 'Overview';
-  $('#pageSub').textContent = view === 'owners' ? 'Every homestay owner, their listings and private contact details. Only admins see this page.' : 'Every request across your stays, as it happens. Hosts decide; you see the outcome here.';
+  $('#pageTitle').textContent = view === 'owners' ? 'Owners and homestays' : view === 'approvals' ? 'Property approvals' : 'Overview';
+  $('#pageSub').textContent = view === 'owners'
+    ? 'Every homestay owner, their listings and private contact details. Only admins see this page.'
+    : view === 'approvals'
+      ? 'Review new homestay submissions and pending edits before they appear to guests.'
+      : 'Every request across your stays, as it happens. Hosts decide; you see the outcome here.';
   moveThumb();
-  if (push) history.replaceState(null, '', view === 'owners' ? '#owners' : location.pathname);
+  if (push) history.replaceState(null, '', view === 'owners' ? '#owners' : view === 'approvals' ? '#approvals' : location.pathname);
   if (view === 'owners') renderOwners(true);
+  if (view === 'approvals') renderApprovals();
 }
 
 let ownersTimer;
 function refreshOwners() {
   clearTimeout(ownersTimer);
-  ownersTimer = setTimeout(async () => { state.owners = await api('/api/admin/owners'); renderOwners(); }, 150);
+  ownersTimer = setTimeout(async () => {
+    [state.owners, state.adminStays] = await Promise.all([api('/api/admin/owners'), api('/api/admin/stays')]);
+    renderOwners();
+    renderApprovals();
+  }, 150);
+}
+
+function renderApprovals() {
+  const all = state.adminStays || [];
+  const pendingCount = all.filter((s) => s.effectiveStatus === 'pending_review').length;
+  $('#nApprovals').textContent = pendingCount;
+  const list = all.filter((s) => state.approvalFilter === 'all' || s.effectiveStatus === state.approvalFilter);
+  const pillMap = {
+    draft: { cls: 'simulated', text: 'Draft' },
+    pending_review: { cls: 'pending', text: 'Pending review' },
+    approved: { cls: 'accepted', text: 'Approved' },
+    rejected: { cls: 'rejected', text: 'Rejected' },
+  };
+  $('#approvalsList').innerHTML = list.length ? list.map((s) => {
+    const rev = s.pendingRevision;
+    const view = rev && rev.status === 'pending_review' ? rev : s;
+    const p = pillMap[s.effectiveStatus] || pillMap.approved;
+    const isRev = Boolean(rev && rev.status === 'pending_review');
+    return `
+      <article class="ap-card">
+        <img src="${esc((view.images?.[0] || '').replace('w=1200', 'w=400'))}" alt="" data-fallback>
+        <div class="ap-main">
+          <b>${esc(view.title)} ${isRev ? '<span class="lock-tag">Revision</span>' : ''}</b>
+          <span class="ap-sub">${esc(view.type)} · ${esc(view.area)}, ${esc(cityName(view.city))} · ${inr(view.price)} / ${s.unit === 'month' ? 'month' : 'night'}</span>
+          <span class="ap-sub">Host: <b>${esc(s.host?.name || s.ownerName)}</b> (${esc(prettyPhone(s.host?.phone || s.ownerPhone))}) · ${view.images?.length || 0} photo${(view.images?.length || 0) === 1 ? '' : 's'}</span>
+          ${s.rejectionReason && s.effectiveStatus === 'rejected' ? `<small style="color:var(--bad)">Reason: ${esc(s.rejectionReason)}</small>` : ''}
+        </div>
+        <div class="ap-side">
+          <span class="pill ${p.cls}">${p.text}</span>
+          <button class="btn sm" type="button" data-review="${s.id}">Inspect & review</button>
+        </div>
+      </article>`;
+  }).join('') : `<div class="empty">${icon('home')}No properties in this state.</div>`;
+  imgFallback($('#approvalsList'));
+}
+
+function openStayReview(stayId) {
+  const s = state.adminStays.find((x) => x.id === stayId);
+  if (!s) return;
+  const isRev = (s.approvalStatus || 'approved') === 'approved' && s.pendingRevision?.status === 'pending_review';
+  const d = isRev ? s.pendingRevision : s;
+  const canDecide = s.effectiveStatus === 'pending_review';
+  $('#reviewBody').innerHTML = `
+    <h2>${esc(d.title)} ${isRev ? '<span class="lock-tag">Proposed revision</span>' : ''}</h2>
+    <p class="muted">${esc(d.type)} · ${esc(d.area)}, ${esc(cityName(d.city))} · ${inr(d.price)} / ${s.unit === 'month' ? 'month' : 'night'} · ${d.guests} guests · ${d.beds} beds · ${d.baths} baths</p>
+    ${isRev ? `<p class="rev-note" style="margin-top:10px;padding:10px 12px;border-radius:12px;background:var(--wait-soft);color:#6b4a10;font-size:13.5px">Live listing currently shows: <b>${esc(s.title)}</b> (${inr(s.price)}). Approving replaces the live listing with this revision.</p>` : ''}
+    <div class="rev-photos">${(d.images || []).map((u) => `<img src="${esc(u.replace('w=1200', 'w=600'))}" alt="" data-fallback>`).join('')}</div>
+    <div class="rev-grid">
+      <div class="rev-box">
+        <b>Property details</b>
+        <p>${esc(d.about)}</p>
+        <div><b>Amenities:</b> ${esc((d.amenities || []).join(', ') || 'None')}</div>
+        <div><b>Address:</b> ${esc([d.address, d.pincode].filter(Boolean).join(', '))}</div>
+        ${d.mapUrl ? `<div><a href="${esc(d.mapUrl)}" target="_blank" rel="noopener">Open map link</a></div>` : ''}
+      </div>
+      <div class="rev-box">
+        <b>Host & owner details</b>
+        <div><b>Host account:</b> ${esc(s.host?.name || '')} (${esc(prettyPhone(s.host?.phone || ''))})</div>
+        ${s.host?.email ? `<div><b>Email:</b> ${esc(s.host.email)}</div>` : ''}
+        <div><b>Owner contact:</b> ${esc(d.ownerName)} · ${esc(prettyPhone(d.ownerPhone))}</div>
+        <div><b>Status:</b> ${esc(s.effectiveStatus)}</div>
+        ${s.rejectionReason ? `<div style="color:var(--bad)"><b>Last rejection reason:</b> ${esc(s.rejectionReason)}</div>` : ''}
+      </div>
+    </div>
+    ${canDecide ? `
+      <div class="rev-actions">
+        <label class="field"><span>Rejection reason <em class="muted">(required if rejecting)</em></span><textarea class="input" id="revReason" rows="2" maxlength="500" placeholder="Explain what the host needs to fix"></textarea></label>
+        <div class="form-err" id="revErr" hidden></div>
+        <div class="rev-btns">
+          <button class="btn ok" type="button" id="apApprove">${icon('check')}Approve ${isRev ? 'revision' : 'property'}</button>
+          <button class="btn ghost" type="button" id="apReject" style="color:var(--bad);border-color:var(--bad-soft)">${icon('x')}Reject with reason</button>
+        </div>
+      </div>` : ''}`;
+  imgFallback($('#reviewBody'));
+  if (canDecide) {
+    const decide = async (decision) => {
+      const reason = $('#revReason').value.trim();
+      $('#revErr').hidden = true;
+      $('#apApprove').disabled = true;
+      $('#apReject').disabled = true;
+      try {
+        await api(`/api/admin/stays/${s.id}/decision`, { method: 'POST', body: { decision, reason } });
+        [state.owners, state.adminStays] = await Promise.all([api('/api/admin/owners'), api('/api/admin/stays')]);
+        renderApprovals();
+        renderOwners();
+        closeModal($('#reviewModal'));
+        toast(decision === 'approved' ? 'Property approved' : 'Property rejected', d.title, decision === 'approved' ? 'ok' : '');
+      } catch (err) {
+        $('#revErr').textContent = err.message;
+        $('#revErr').hidden = false;
+        $('#apApprove').disabled = false;
+        $('#apReject').disabled = false;
+      }
+    };
+    $('#apApprove').onclick = () => decide('approved');
+    $('#apReject').onclick = () => decide('rejected');
+  }
+  openModal($('#reviewModal'));
 }
 
 const cityName = (id) => state.cities.find((c) => c.id === id)?.name || id;

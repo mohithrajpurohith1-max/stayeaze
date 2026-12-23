@@ -22,6 +22,8 @@ function code() {
 }
 
 const overlaps = (a, b) => a.checkIn < b.checkOut && b.checkIn < a.checkOut;
+const isApprovedStay = (s) => Boolean(s && (s.approvalStatus ? s.approvalStatus === 'approved' : true));
+const isPubliclyVisibleStay = (s) => Boolean(s && s.active && isApprovedStay(s));
 const todayIso = () => new Date().toISOString().slice(0, 10);
 const isCompletedBooking = (b, today = todayIso()) => Boolean(b && b.status === 'accepted' && b.checkOut && b.checkOut < today);
 const LOYALTY_STEP = 5;
@@ -156,7 +158,7 @@ async function listStays({ activeOnly = false, city = null, hostId = null } = {}
   if (hostId) where.push(['hostId', '==', hostId]);
   else if (city) where.push(['city', '==', city]);
   const list = await listCollection(COLLECTIONS.stays, { where });
-  const filtered = activeOnly ? list.filter((s) => s.active) : list;
+  const filtered = activeOnly ? list.filter((s) => isPubliclyVisibleStay(s)) : list;
   return filtered.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
 }
 
@@ -179,12 +181,13 @@ async function createBookingAtomic({ stayId, checkIn, checkOut, buildBooking }) 
   return db.runTransaction(async (tx) => {
     const stayRef = col(COLLECTIONS.stays).doc(String(stayId));
     const staySnap = await tx.get(stayRef);
-    if (!staySnap.exists || !staySnap.data().active) {
+    const stayData = staySnap.exists ? { id: staySnap.id, ...staySnap.data() } : null;
+    if (!isPubliclyVisibleStay(stayData)) {
       const err = new Error('This stay isn’t available.');
       err.code = 'STAY_UNAVAILABLE';
       throw err;
     }
-    const stay = { id: staySnap.id, ...staySnap.data() };
+    const stay = stayData;
 
     const bkQuery = col(COLLECTIONS.bookings).where('stayId', '==', stay.id);
     const bkSnap = await tx.get(bkQuery);
@@ -334,6 +337,8 @@ module.exports = {
   COLLECTIONS,
   id,
   code,
+  isApprovedStay,
+  isPubliclyVisibleStay,
   todayIso,
   isCompletedBooking,
   computeLoyaltyFromBookings,

@@ -55,6 +55,13 @@ async function init() {
       if (isNew || !$(`.req[data-key="${b.id}"] .stamp.go`)) renderRequests();
     },
     message: (m) => { state.messages = [m, ...state.messages.filter((x) => x.id !== m.id)]; },
+    stays: (staysList) => {
+      if (Array.isArray(staysList)) {
+        state.stays = staysList;
+        renderStays();
+        renderStats();
+      }
+    },
   }, $('#live'));
   setInterval(() => $$('[data-ago]').forEach((el) => (el.textContent = ago(el.dataset.ago))), 30000);
 }
@@ -219,26 +226,54 @@ $('#msgModal .close').onclick = () => closeModal($('#msgModal'));
 // ===================== my homestays =====================
 const cityName = (id) => state.cities.find((c) => c.id === id)?.name || '';
 
+function stayBadge(s) {
+  const st = s.approvalStatus || 'approved';
+  if (st === 'draft') return { cls: 'simulated', text: 'Draft' };
+  if (st === 'pending_review') return { cls: 'pending', text: 'Pending review' };
+  if (st === 'rejected') return { cls: 'rejected', text: 'Rejected' };
+  return s.active ? { cls: 'accepted', text: 'Listed' } : { cls: 'simulated', text: 'Hidden' };
+}
+
 function renderStays(animate = false) {
   const box = $('#mystays');
-  box.innerHTML = state.stays.map((s, i) => `
-    <article class="mystay ${s.active ? '' : 'hidden-stay'} ${state.flashStay === s.id ? 'flash' : ''}" data-id="${s.id}" ${animate ? `data-reveal style="--i:${i}"` : ''}>
+  box.innerHTML = state.stays.map((s, i) => {
+    const b = stayBadge(s);
+    const st = s.approvalStatus || 'approved';
+    const rev = s.pendingRevision;
+    const canSubmit = st === 'draft' || st === 'rejected' || (st === 'approved' && rev && ['draft', 'rejected'].includes(rev.status));
+    const isApproved = st === 'approved';
+    const noteHtml = st === 'rejected' && s.rejectionReason
+      ? `<div class="rev-note bad">Rejection reason: ${esc(s.rejectionReason)}</div>`
+      : isApproved && rev
+        ? `<div class="rev-note ${rev.status === 'rejected' ? 'bad' : ''}">${
+            rev.status === 'pending_review'
+              ? 'Edited version is pending admin review (live listing stays active).'
+              : rev.status === 'rejected'
+                ? `Revision rejected: ${esc(rev.rejectionReason)} (live listing stays active).`
+                : 'Saved draft revision (live listing unchanged).'
+          }</div>`
+        : '';
+    return `
+    <article class="mystay ${isApproved && s.active ? '' : 'hidden-stay'} ${state.flashStay === s.id ? 'flash' : ''}" data-id="${s.id}" ${animate ? `data-reveal style="--i:${i}"` : ''}>
       <div class="cover">
         <img src="${esc((s.images[0] || '').replace('w=1200', 'w=700'))}" alt="" data-fallback>
-        <span class="pill ${s.active ? 'accepted' : 'simulated'}">${s.active ? 'Listed' : 'Hidden'}</span>
+        <span class="pill ${b.cls}">${b.text}</span>
         <span class="count">${s.images.length} photo${s.images.length === 1 ? '' : 's'}</span>
       </div>
       <div class="body">
         <b>${esc(s.title)}</b>
         <span class="sub">${esc(s.type)} · ${esc(s.area)}, ${esc(cityName(s.city))}</span>
         <div class="line"><span><b>${inr(s.price)}</b> ${s.unit === 'month' ? 'month' : 'night'} · ${s.guests} guests</span><span class="muted">${s.bookings} request${s.bookings === 1 ? '' : 's'}</span></div>
+        ${noteHtml}
         <div class="acts">
           <button class="btn sm" type="button" data-act="edit">Edit</button>
-          <button class="btn ghost sm" type="button" data-act="toggle">${s.active ? 'Hide' : 'Show'}</button>
-          ${s.active ? `<a class="btn ghost sm" href="/?stay=${s.id}" target="_blank" rel="noopener">View</a>` : ''}
+          ${canSubmit ? '<button class="btn accent sm" type="button" data-act="submit">Submit for review</button>' : ''}
+          ${isApproved ? `<button class="btn ghost sm" type="button" data-act="toggle">${s.active ? 'Hide' : 'Show'}</button>` : ''}
+          ${isApproved && s.active ? `<a class="btn ghost sm" href="/?stay=${s.id}" target="_blank" rel="noopener">View</a>` : ''}
         </div>
       </div>
-    </article>`).join('') + `
+    </article>`;
+  }).join('') + `
     <button class="add-tile" type="button" data-act="add" ${animate ? `data-reveal style="--i:${state.stays.length}"` : ''}>
       <span class="plus">${icon('plus')}</span>Add a homestay<small>Photos, address, price and details</small>
     </button>`;
@@ -253,6 +288,18 @@ $('#mystays').addEventListener('click', async (e) => {
   if (btn.dataset.act === 'add') return openEditor(null);
   const s = state.stays.find((x) => x.id === btn.closest('.mystay').dataset.id);
   if (btn.dataset.act === 'edit') return openEditor(s);
+  if (btn.dataset.act === 'submit') {
+    btn.disabled = true;
+    try {
+      const updated = await api(`/api/host/stays/${s.id}/submit`, { method: 'POST', body: {} });
+      state.stays = state.stays.map((x) => (x.id === s.id ? updated : x));
+      state.flashStay = s.id;
+      renderStays();
+      renderStats();
+      toast('Submitted for admin review', updated.title, 'ok');
+    } catch (err) { toast('Couldn’t submit', err.message, 'bad'); btn.disabled = false; }
+    return;
+  }
   if (btn.dataset.act === 'toggle') {
     btn.disabled = true;
     try {
@@ -277,6 +324,7 @@ function setupEditor() {
   form.about.addEventListener('input', () => ($('#aboutCount').textContent = `${form.about.value.length} / 1500`));
   $('#cancelEd').onclick = () => closeModal($('#editor'));
   $('#editor .close').onclick = () => closeModal($('#editor'));
+  $('#draftBtn').onclick = () => saveStay(null, 'draft');
 
   // amenities
   $('#amenChips').addEventListener('click', (e) => {
@@ -325,6 +373,8 @@ function setupEditor() {
     const i = state.photos.findIndex((p) => p.key === key);
     if (b.dataset.ph === 'remove') state.photos.splice(i, 1);
     if (b.dataset.ph === 'cover') state.photos.unshift(state.photos.splice(i, 1)[0]);
+    if (b.dataset.ph === 'left' && i > 0) [state.photos[i - 1], state.photos[i]] = [state.photos[i], state.photos[i - 1]];
+    if (b.dataset.ph === 'right' && i < state.photos.length - 1) [state.photos[i], state.photos[i + 1]] = [state.photos[i + 1], state.photos[i]];
     renderPhotos();
   });
 
@@ -337,9 +387,12 @@ function openEditor(stay) {
   form.reset();
   showErrors(form, {});
   $('#edErr').hidden = true;
-  $('#edTitle').textContent = stay ? 'Edit homestay' : 'Add a homestay';
-  $('#saveBtn').textContent = stay ? 'Save changes' : 'Publish homestay';
-  const v = stay || { category: 'homestay', guests: 2, beds: 1, baths: 1, type: 'Entire house', active: true, ownerName: state.me.name, ownerPhone: state.me.phone, amenities: ['Wi-Fi'] };
+  const st = stay?.approvalStatus || 'approved';
+  const src = stay && st === 'approved' && stay.pendingRevision ? stay.pendingRevision : stay;
+  $('#edTitle').textContent = stay ? (st === 'approved' ? 'Edit homestay (pending revision)' : 'Edit homestay') : 'Add a homestay';
+  $('#saveBtn').textContent = 'Submit for review';
+  $('#activeRow').hidden = !stay || st !== 'approved';
+  const v = src || { category: 'homestay', guests: 2, beds: 1, baths: 1, type: 'Entire house', active: false, ownerName: state.me.name, ownerPhone: state.me.phone, amenities: ['Wi-Fi'] };
   for (const k of ['title', 'category', 'type', 'city', 'area', 'address', 'pincode', 'mapUrl', 'price', 'guests', 'beds', 'baths', 'about', 'ownerName']) if (form[k]) form[k].value = v[k] ?? '';
   form.ownerPhone.value = v.ownerPhone ? prettyPhone(v.ownerPhone) : '';
   form.active.checked = v.active !== false;
@@ -377,6 +430,8 @@ function renderPhotos() {
       ${p.loading ? '<span class="bar"><i></i></span>' : `
         ${i === 0 ? '<span class="cover-tag">Cover</span>' : ''}
         <span class="ph-acts">
+          ${i > 0 ? '<button type="button" data-ph="left" aria-label="Move photo left" title="Move left">◀</button>' : ''}
+          ${i < state.photos.length - 1 ? '<button type="button" data-ph="right" aria-label="Move photo right" title="Move right">▶</button>' : ''}
           ${i ? `<button type="button" data-ph="cover" aria-label="Make cover photo" title="Make cover">${icon('star')}</button>` : ''}
           <button type="button" data-ph="remove" aria-label="Remove photo" title="Remove">${icon('close')}</button>
         </span>`}
@@ -436,15 +491,16 @@ function renderPreview() {
     </div>`;
 }
 
-async function saveStay(e) {
-  e.preventDefault();
+async function saveStay(e, action = 'submit') {
+  e?.preventDefault();
   const form = $('#stayForm');
   if (state.photos.some((p) => p.loading)) return toast('Photos still uploading', 'Wait a moment, then save.');
   const body = Object.fromEntries(new FormData(form));
   body.active = form.active.checked;
+  body.action = action;
   body.amenities = [...state.amen];
   body.images = state.photos.map((p) => p.url);
-  const btn = $('#saveBtn');
+  const btn = action === 'draft' ? $('#draftBtn') : $('#saveBtn');
   const label = btn.textContent;
   btn.disabled = true;
   btn.innerHTML = '<span class="spin"></span> Saving';
@@ -459,7 +515,13 @@ async function saveStay(e) {
     setView('stays');
     renderStays();
     renderStats();
-    toast(state.edit ? 'Changes saved' : 'Homestay published', saved.active ? `${saved.title} is live for guests.` : `${saved.title} is saved but hidden.`, 'ok');
+    const msgTitle = action === 'draft' ? 'Saved as draft' : 'Submitted for review';
+    const msgBody = saved.pendingRevision
+      ? `${saved.title} edits saved. Your existing listing stays live until admin approves.`
+      : action === 'draft'
+        ? `${saved.title} is saved as a draft.`
+        : `${saved.title} was sent to StayEaze admin for approval.`;
+    toast(msgTitle, msgBody, 'ok');
   } catch (err) {
     $('#edErr').textContent = err.message;
     $('#edErr').hidden = false;

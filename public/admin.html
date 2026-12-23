@@ -35,6 +35,7 @@
     <div class="views seg-tabs big" role="tablist" id="views">
       <span class="thumb" aria-hidden="true"></span>
       <button role="tab" data-view="overview" aria-selected="true">Overview</button>
+      <button role="tab" data-view="approvals" aria-selected="false">Property approvals <span class="n" id="nApprovals">0</span></button>
       <button role="tab" data-view="owners" aria-selected="false">Owners and homestays <span class="n" id="nOwners">0</span></button>
     </div>
 
@@ -104,6 +105,19 @@
     </section>
     </div>
 
+    <div id="viewApprovals" class="view" hidden>
+      <div class="toolbar">
+        <div class="seg-tabs" role="tablist" id="approvalTabs">
+          <span class="thumb" aria-hidden="true"></span>
+          <button role="tab" data-ap="pending_review" aria-selected="true">Pending review</button>
+          <button role="tab" data-ap="approved" aria-selected="false">Approved</button>
+          <button role="tab" data-ap="rejected" aria-selected="false">Rejected</button>
+          <button role="tab" data-ap="all" aria-selected="false">All</button>
+        </div>
+      </div>
+      <div class="approvals" id="approvalsList"></div>
+    </div>
+
     <div id="viewOwners" class="view" hidden>
       <section class="owner-stats stats">
         <div class="stat"><span>Homestay owners</span><b id="oOwners">0</b><small>host accounts</small></div>
@@ -120,6 +134,13 @@
       <div class="owners" id="owners"></div>
     </div>
   </main>
+
+  <div class="modal review-modal" id="reviewModal" hidden role="dialog" aria-modal="true" aria-label="Property review">
+    <div class="sheet">
+      <button class="icon-btn close" type="button" aria-label="Close"></button>
+      <div id="reviewBody"></div>
+    </div>
+  </div>
 
   <div class="modal msg-modal" id="msgModal" hidden role="dialog" aria-modal="true" aria-label="WhatsApp message">
     <div class="sheet">

@@ -127,6 +127,12 @@ const stay = (city, title, area, type, price, rating, reviews, guests, beds, bat
   ownerName: hosts[host].name,
   ownerPhone: hosts[host].phone,
   active: true,
+  approvalStatus: 'approved',
+  submittedAt: '2026-12-01T09:00:00.000Z',
+  reviewedAt: '2026-12-01T09:00:00.000Z',
+  reviewedBy: 'admin',
+  rejectionReason: '',
+  pendingRevision: null,
   createdAt: '2026-12-01T09:00:00.000Z',
   updatedAt: '2026-12-01T09:00:00.000Z',
 });

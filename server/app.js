@@ -122,6 +122,12 @@ function publicStay(s, userMap) {
 // Full record for the owner and admin.
 const fullStay = (s, userMap, bookingsCount = 0) => ({
   ...s,
+  approvalStatus: s.approvalStatus || 'approved',
+  submittedAt: s.submittedAt ?? null,
+  reviewedAt: s.reviewedAt ?? null,
+  reviewedBy: s.reviewedBy ?? null,
+  rejectionReason: s.rejectionReason || '',
+  pendingRevision: s.pendingRevision ?? null,
   unit: unitOf(s),
   hostName: hostNameFrom(s, userMap),
   bookings: bookingsCount,
@@ -196,13 +202,11 @@ function validateStay(body) {
   return { v, e };
 }
 
-async function stayListedNote(s, verb = 'listed', hostDisplayName = 'Host') {
+async function stayApprovalNote(s, { title, text, status = 'listed' }) {
   const now = new Date().toISOString();
   await pushNotification({
-    id: store.id('nt'), kind: 'stay', stayId: s.id, status: 'listed',
-    title: verb === 'listed' ? 'New homestay listed' : 'Homestay updated',
-    text: `${hostDisplayName} ${verb} ${s.title} in ${cityById(s.city).name}.`,
-    read: false, createdAt: now, updatedAt: now,
+    id: store.id('nt'), kind: 'stay', stayId: s.id, status,
+    title, text, read: false, createdAt: now, updatedAt: now,
   });
 }
 
@@ -245,7 +249,7 @@ async function api(req, res, url) {
       ]);
       const stayMap = new Map(stays.map((s) => [s.id, s]));
       const userMap = new Map(users.map((u) => [u.id, u]));
-      const staysSignature = stays.filter((s) => s.active).map((s) => `${s.id}:${s.updatedAt || ''}`).sort().join('|');
+      const staysSignature = stays.filter((s) => store.isPubliclyVisibleStay(s)).map((s) => `${s.id}:${s.updatedAt || ''}`).sort().join('|');
       return json(res, 200, {
         serverTime,
         staysSignature,
@@ -262,12 +266,16 @@ async function api(req, res, url) {
       const stayMap = new Map(stays.map((s) => [s.id, s]));
       const userMap = new Map(users.map((u) => [u.id, u]));
       const myBookings = bookings.filter((b) => canSeeBooking(me, b, stayMap.get(b.stayId)));
-      const myStayIds = new Set(stays.filter((s) => s.hostId === me.id).map((s) => s.id));
+      const myStays = stays.filter((s) => s.hostId === me.id);
+      const myStayIds = new Set(myStays.map((s) => s.id));
       const bkStay = new Map(bookings.map((b) => [b.id, b.stayId]));
+      const counts = new Map();
+      for (const bk of bookings) counts.set(bk.stayId, (counts.get(bk.stayId) || 0) + 1);
       return json(res, 200, {
         serverTime,
         bookings: myBookings.map((b) => enrich(b, me, stayMap.get(b.stayId), userMap)),
         messages: msgs.filter((x) => myStayIds.has(bkStay.get(x.bookingId))),
+        stays: myStays.map((s) => fullStay(s, userMap, counts.get(s.id) || 0)),
       });
     }
     if (me.role === 'admin') {
@@ -282,7 +290,7 @@ async function api(req, res, url) {
       const userMap = new Map(users.map((u) => [u.id, u]));
       const ownersSignature = [
         ...users.filter((u) => u.role === 'host').map((u) => `${u.id}:${u.createdAt || ''}`),
-        ...stays.map((s) => `${s.id}:${s.updatedAt || ''}:${s.active}`),
+        ...stays.map((s) => `${s.id}:${s.updatedAt || ''}:${s.active}:${s.approvalStatus || 'approved'}:${s.pendingRevision?.status || ''}`),
       ].sort().join('|');
       return json(res, 200, {
         serverTime,
@@ -377,7 +385,7 @@ async function api(req, res, url) {
     const phone = whatsapp.normalisePhone(b.phone || me.phone);
     const guests = Number(b.guests) || 1;
     const errors = {};
-    if (!s || !s.active) errors.stayId = 'This stay isn’t available.';
+    if (!store.isPubliclyVisibleStay(s)) errors.stayId = 'This stay isn’t available.';
     if (name.length < 2) errors.name = 'Enter your name.';
     if (phone.length < 11 || phone.length > 15) errors.phone = 'Enter a WhatsApp number with country code, or a 10-digit Indian number.';
     if (!isDate(b.checkIn)) errors.checkIn = 'Choose a check-in date.';
@@ -495,31 +503,122 @@ async function api(req, res, url) {
     const { v, e } = validateStay(b);
     if (Object.keys(e).length) return json(res, 422, { error: 'Please check the highlighted fields.', errors: e });
     const now = new Date().toISOString();
-    const s = { id: store.id('st'), ...v, rating: null, reviews: 0, hostId: me.id, active: b.active !== false, createdAt: now, updatedAt: now };
+    const submitNow = b.action === 'submit';
+    const s = {
+      id: store.id('st'), ...v, rating: null, reviews: 0, hostId: me.id,
+      active: false,
+      approvalStatus: submitNow ? 'pending_review' : 'draft',
+      submittedAt: submitNow ? now : null,
+      reviewedAt: null,
+      reviewedBy: null,
+      rejectionReason: '',
+      pendingRevision: null,
+      createdAt: now, updatedAt: now,
+    };
     await store.createStay(s);
-    await stayListedNote(s, 'listed', me.name);
-    broadcast('stays', { id: s.id });
+    if (submitNow) {
+      await stayApprovalNote(s, {
+        title: 'Property approval request',
+        text: `${me.name} submitted ${s.title} in ${cityById(s.city).name} for review.`,
+        status: 'pending',
+      });
+    }
     broadcast('owners', {}, (u) => u?.role === 'admin');
     return json(res, 201, fullStay(s, new Map([[me.id, me]]), 0));
   }
+
+  const staySubmit = p.match(/^\/api\/host\/stays\/([\w-]+)\/submit$/);
+  if (staySubmit && m === 'POST') {
+    if (!need('host')) return;
+    const s = await store.getStayById(staySubmit[1]);
+    if (!s || s.hostId !== me.id) return json(res, 404, { error: 'Homestay not found.' });
+    const now = new Date().toISOString();
+    const currentStatus = s.approvalStatus || 'approved';
+    let patch;
+    if (currentStatus === 'approved') {
+      if (!s.pendingRevision) return json(res, 400, { error: 'No pending edits to submit.' });
+      const { e } = validateStay(s.pendingRevision);
+      if (Object.keys(e).length) return json(res, 422, { error: 'Please fix the highlighted fields before submitting.', errors: e });
+      patch = {
+        pendingRevision: { ...s.pendingRevision, status: 'pending_review', submittedAt: now, rejectionReason: '' },
+        updatedAt: now,
+      };
+    } else if (['draft', 'rejected'].includes(currentStatus)) {
+      const { e } = validateStay(s);
+      if (Object.keys(e).length) return json(res, 422, { error: 'Please fix the highlighted fields before submitting.', errors: e });
+      patch = {
+        approvalStatus: 'pending_review',
+        submittedAt: now,
+        rejectionReason: '',
+        active: false,
+        updatedAt: now,
+      };
+    } else {
+      return json(res, 409, { error: 'This homestay is already pending review.' });
+    }
+    const updated = await store.updateStay(s.id, patch);
+    const bkList = await store.listBookings({ stayId: s.id });
+    await stayApprovalNote(updated, {
+      title: currentStatus === 'approved' ? 'Property revision submitted' : 'Property approval request',
+      text: `${me.name} submitted ${updated.pendingRevision?.title || updated.title} in ${cityById(updated.pendingRevision?.city || updated.city).name} for review.`,
+      status: 'pending',
+    });
+    broadcast('owners', {}, (u) => u?.role === 'admin');
+    return json(res, 200, fullStay(updated, new Map([[me.id, me]]), bkList.length));
+  }
+
   const stayEdit = p.match(/^\/api\/host\/stays\/([\w-]+)$/);
   if (stayEdit && (m === 'PUT' || m === 'PATCH')) {
     if (!need('host')) return;
     const s = await store.getStayById(stayEdit[1]);
     if (!s || s.hostId !== me.id) return json(res, 404, { error: 'Homestay not found.' });
     const b = await body(2e5); if (!b) return;
+    const now = new Date().toISOString();
+    const currentStatus = s.approvalStatus || 'approved';
     let patch;
-    if (m === 'PATCH') { // show / hide only
-      patch = { active: Boolean(b.active), updatedAt: new Date().toISOString() };
+    if (m === 'PATCH') { // show / hide only for approved stays
+      if (currentStatus !== 'approved') {
+        return json(res, 409, { error: 'Only approved homestays can be shown or hidden.' });
+      }
+      patch = { active: Boolean(b.active), updatedAt: now };
     } else {
       const { v, e } = validateStay(b);
       if (Object.keys(e).length) return json(res, 422, { error: 'Please check the highlighted fields.', errors: e });
-      patch = { ...v, updatedAt: new Date().toISOString() };
-      if (typeof b.active === 'boolean') patch.active = b.active;
+      const submitNow = b.action !== 'draft';
+      if (currentStatus === 'approved') {
+        // Preserve live approved listing; save edits as pendingRevision until admin approves
+        patch = {
+          pendingRevision: {
+            ...v,
+            status: submitNow ? 'pending_review' : 'draft',
+            submittedAt: submitNow ? now : null,
+            reviewedAt: null,
+            reviewedBy: null,
+            rejectionReason: '',
+          },
+          updatedAt: now,
+        };
+      } else {
+        patch = {
+          ...v,
+          active: false,
+          approvalStatus: submitNow ? 'pending_review' : 'draft',
+          submittedAt: submitNow ? now : null,
+          rejectionReason: submitNow ? '' : (s.rejectionReason || ''),
+          updatedAt: now,
+        };
+      }
     }
     const updated = await store.updateStay(s.id, patch);
     const bkList = await store.listBookings({ stayId: s.id });
-    broadcast('stays', { id: s.id });
+    if (m === 'PATCH' && currentStatus === 'approved') broadcast('stays', { id: s.id });
+    if (m === 'PUT' && (updated.approvalStatus === 'pending_review' || updated.pendingRevision?.status === 'pending_review')) {
+      await stayApprovalNote(updated, {
+        title: currentStatus === 'approved' ? 'Property revision submitted' : 'Property approval request',
+        text: `${me.name} submitted ${updated.pendingRevision?.title || updated.title} in ${cityById(updated.pendingRevision?.city || updated.city).name} for review.`,
+        status: 'pending',
+      });
+    }
     broadcast('owners', {}, (u) => u?.role === 'admin');
     return json(res, 200, fullStay(updated, new Map([[me.id, me]]), bkList.length));
   }
@@ -555,6 +654,120 @@ async function api(req, res, url) {
     const bkStay = new Map(bookings.map((b) => [b.id, b.stayId]));
     return json(res, 200, msgs.filter((x) => myStayIds.has(bkStay.get(x.bookingId))));
   }
+  if (p === '/api/admin/stays' && m === 'GET') {
+    if (!need('admin')) return;
+    const statusFilter = url.searchParams.get('status');
+    const [stays, users, bookings] = await Promise.all([
+      store.listStays(),
+      store.listUsers(),
+      store.listBookings(),
+    ]);
+    const userMap = new Map(users.map((u) => [u.id, u]));
+    const counts = new Map();
+    for (const bk of bookings) counts.set(bk.stayId, (counts.get(bk.stayId) || 0) + 1);
+    const list = stays.map((s) => {
+      const host = userMap.get(s.hostId);
+      const effectiveStatus = s.pendingRevision?.status === 'pending_review'
+        ? 'pending_review'
+        : (s.approvalStatus || 'approved');
+      return {
+        ...fullStay(s, userMap, counts.get(s.id) || 0),
+        effectiveStatus,
+        host: auth.publicUser(host) || { id: s.hostId, name: s.ownerName || 'Host', phone: s.ownerPhone || '', email: '' },
+      };
+    });
+    return json(res, 200, statusFilter ? list.filter((x) => x.effectiveStatus === statusFilter) : list);
+  }
+
+  const adminStayDecide = p.match(/^\/api\/admin\/stays\/([\w-]+)\/decision$/);
+  if (adminStayDecide && m === 'POST') {
+    if (!need('admin')) return;
+    const b = await body(); if (!b) return;
+    if (!['approved', 'rejected'].includes(b.decision)) {
+      return json(res, 400, { error: 'Decision must be approved or rejected.' });
+    }
+    const reason = clean(b.reason, 500);
+    if (b.decision === 'rejected' && reason.length < 3) {
+      return json(res, 422, { error: 'Please provide a rejection reason (at least 3 characters).', errors: { reason: 'Rejection reason is required.' } });
+    }
+    const s = await store.getStayById(adminStayDecide[1]);
+    if (!s) return json(res, 404, { error: 'Homestay not found.' });
+
+    const now = new Date().toISOString();
+    const isRevision = (s.approvalStatus || 'approved') === 'approved' && s.pendingRevision?.status === 'pending_review';
+    let patch;
+
+    if (isRevision) {
+      if (b.decision === 'approved') {
+        const rev = s.pendingRevision;
+        patch = {
+          title: rev.title, category: rev.category, type: rev.type, city: rev.city, area: rev.area,
+          address: rev.address, pincode: rev.pincode, mapUrl: rev.mapUrl, price: rev.price,
+          guests: rev.guests, beds: rev.beds, baths: rev.baths, about: rev.about,
+          ownerName: rev.ownerName, ownerPhone: rev.ownerPhone, amenities: rev.amenities, images: rev.images,
+          approvalStatus: 'approved',
+          reviewedAt: now,
+          reviewedBy: me.id,
+          rejectionReason: '',
+          pendingRevision: null,
+          updatedAt: now,
+        };
+      } else {
+        patch = {
+          pendingRevision: {
+            ...s.pendingRevision,
+            status: 'rejected',
+            reviewedAt: now,
+            reviewedBy: me.id,
+            rejectionReason: reason,
+          },
+          updatedAt: now,
+        };
+      }
+    } else if (s.approvalStatus === 'pending_review') {
+      if (b.decision === 'approved') {
+        patch = {
+          approvalStatus: 'approved',
+          active: true,
+          reviewedAt: now,
+          reviewedBy: me.id,
+          rejectionReason: '',
+          updatedAt: now,
+        };
+      } else {
+        patch = {
+          approvalStatus: 'rejected',
+          active: false,
+          reviewedAt: now,
+          reviewedBy: me.id,
+          rejectionReason: reason,
+          updatedAt: now,
+        };
+      }
+    } else {
+      return json(res, 409, { error: 'This property is not awaiting review.' });
+    }
+
+    const updated = await store.updateStay(s.id, patch);
+    const [hostUser, bkList] = await Promise.all([
+      store.getUserById(s.hostId),
+      store.listBookings({ stayId: s.id }),
+    ]);
+    const userMap = new Map(hostUser ? [[hostUser.id, hostUser]] : []);
+    await stayApprovalNote(updated, {
+      title: b.decision === 'approved'
+        ? (isRevision ? 'Property revision approved' : 'Homestay approved')
+        : (isRevision ? 'Property revision rejected' : 'Homestay rejected'),
+      text: b.decision === 'approved'
+        ? `${updated.title} in ${cityById(updated.city).name} is now live.`
+        : `${updated.title} was rejected: ${reason}`,
+      status: b.decision === 'approved' ? 'listed' : 'rejected',
+    });
+    if (b.decision === 'approved') broadcast('stays', { id: s.id });
+    broadcast('owners', {}, (u) => u?.role === 'admin');
+    return json(res, 200, fullStay(updated, userMap, bkList.length));
+  }
+
   if (p === '/api/admin/owners' && m === 'GET') {
     if (!need('admin')) return;
     const [hosts, allStays, allBookings] = await Promise.all([

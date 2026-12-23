@@ -64,7 +64,8 @@
 .bars-key i { width: 10px; height: 10px; border-radius: 3px; }
 
 .table-box { margin-bottom: 96px; }
-.table-scroll { overflow-x: auto; margin-inline: -22px; padding-inline: 22px; }
+.table-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: thin; margin-inline: -22px; padding-inline: 22px; }
+@media (max-width: 560px) { .table-scroll { margin-inline: -16px; padding-inline: 16px; } }
 .tbl { width: 100%; border-collapse: collapse; font-size: 14.5px; min-width: 860px; }
 .tbl th { text-align: left; font-size: 13px; font-weight: 600; color: var(--muted); padding: 10px 12px; border-bottom: 1px solid var(--line); white-space: nowrap; }
 .tbl td { padding: 14px 12px; border-bottom: 1px solid var(--line); vertical-align: middle; }
@@ -122,6 +123,26 @@
 .lock-tag { display: inline-block; margin-left: 4px; padding: 1px 7px; border-radius: 999px; background: var(--deep); color: #fff; font-size: 11px; font-weight: 600; vertical-align: 1px; }
 .note-item.listed .ic { background: var(--accent-soft); color: var(--accent-ink); }
 .pill.listed { background: var(--accent-soft); color: var(--accent-ink); }
+.approvals { display: grid; gap: 14px; padding-bottom: 96px; }
+.ap-card { display: grid; grid-template-columns: 140px 1fr auto; gap: 18px; align-items: center; padding: 14px 18px 14px 14px; border-radius: 22px; background: var(--surface); box-shadow: var(--shadow-1); }
+.ap-card img { width: 140px; height: 104px; object-fit: cover; border-radius: 14px; background: var(--sunk); }
+.ap-card .ap-main { display: grid; gap: 4px; min-width: 0; }
+.ap-card .ap-sub { color: var(--muted); font-size: 14px; }
+.ap-card .ap-side { display: grid; justify-items: end; gap: 10px; }
+.review-modal .sheet { width: min(920px, 100%); padding: 28px; }
+.rev-photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin: 14px 0 20px; }
+.rev-photos img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 12px; background: var(--sunk); }
+.rev-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin-bottom: 18px; }
+.rev-box { padding: 16px; border-radius: 16px; background: var(--bg); display: grid; gap: 8px; font-size: 14px; }
+.rev-actions { display: grid; gap: 12px; padding-top: 16px; border-top: 1px solid var(--line); }
+.rev-btns { display: flex; gap: 10px; flex-wrap: wrap; }
+@media (max-width: 760px) {
+  .ap-card { grid-template-columns: 96px 1fr; }
+  .ap-card img { width: 96px; height: 80px; }
+  .ap-card .ap-side { grid-column: 1 / -1; justify-items: start; grid-auto-flow: column; }
+  .rev-grid { grid-template-columns: 1fr; }
+  .review-modal .sheet { padding: 20px 16px; }
+}
 @media (max-width: 1000px) {
   .owner-head { grid-template-columns: 44px 1fr 28px; }
   .avatar.lg { width: 44px; height: 44px; }

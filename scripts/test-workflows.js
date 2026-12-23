@@ -258,8 +258,10 @@ async function main() {
     assert.strictEqual(staysRes.status, 200);
     assert(Array.isArray(staysRes.data) && staysRes.data.length > 0);
 
-    // 8. Property listing creation, PATCH toggle, and full PUT editing
-    console.log('8. Testing property listing creation, PATCH, and PUT editing...');
+    // 8. Property approval lifecycle, draft, submit, reject, approve, and pending revisions
+    console.log('8. Testing property approval lifecycle, security, and pending revisions...');
+    assert(staysRes.data.length >= 32, 'All 32 seeded stays should be visible');
+
     const baseStayPayload = {
       title: `Test Villa ${suffix}`,
       category: 'homestay',
@@ -278,37 +280,118 @@ async function main() {
       amenities: ['Wi-Fi', 'Parking'],
       images: ['https://images.unsplash.com/photo-1564013799919-ab600027ffc6?w=1200&q=75&auto=format&fit=crop'],
     };
-    const stayCreate = await host1.req('POST', '/api/host/stays', baseStayPayload);
+
+    // Host creates draft (even if trying to inject approvalStatus='approved' and active=true)
+    const stayCreate = await host1.req('POST', '/api/host/stays', {
+      ...baseStayPayload,
+      approvalStatus: 'approved',
+      active: true,
+    });
     assert.strictEqual(stayCreate.status, 201);
     const stayId = stayCreate.data.id;
     created.stays.push(stayId);
+    assert.strictEqual(stayCreate.data.approvalStatus, 'draft', 'Client cannot bypass approvalStatus');
+    assert.strictEqual(stayCreate.data.active, false);
 
-    const stayPatch = await host1.req('PATCH', `/api/host/stays/${stayId}`, { active: false });
-    assert.strictEqual(stayPatch.status, 200);
-    assert.strictEqual(stayPatch.data.active, false);
+    // Draft stay is hidden from public /api/stays and cannot be booked
+    const publicDraftCheck = await guest1.req('GET', '/api/stays');
+    assert(!publicDraftCheck.data.some((s) => s.id === stayId), 'Draft stay must not appear publicly');
+    const draftBook = await guest1.req('POST', '/api/bookings', { stayId, checkIn: dateOffset(5), checkOut: dateOffset(7), guests: 2 });
+    assert.strictEqual(draftBook.status, 422, 'Draft stay must not be bookable');
 
-    const stayPut = await host1.req('PUT', `/api/host/stays/${stayId}`, {
+    // Host cannot PATCH active=true on unapproved stay, nor call admin decision endpoint
+    assert.strictEqual((await host1.req('PATCH', `/api/host/stays/${stayId}`, { active: true })).status, 409);
+    assert.strictEqual((await host1.req('POST', `/api/admin/stays/${stayId}/decision`, { decision: 'approved' })).status, 403);
+    assert.strictEqual((await guest1.req('GET', '/api/admin/stays')).status, 403);
+
+    // Host submits draft for review -> pending_review (still hidden from guests)
+    const subRes = await host1.req('POST', `/api/host/stays/${stayId}/submit`, {});
+    assert.strictEqual(subRes.status, 200);
+    assert.strictEqual(subRes.data.approvalStatus, 'pending_review');
+    const pendingList = await admin.req('GET', '/api/admin/stays?status=pending_review');
+    assert.strictEqual(pendingList.status, 200);
+    assert(pendingList.data.some((s) => s.id === stayId));
+    assert(!(await guest1.req('GET', '/api/stays')).data.some((s) => s.id === stayId), 'Pending stay must stay hidden');
+
+    // Admin rejects without reason -> 422; rejects with reason -> rejected
+    assert.strictEqual((await admin.req('POST', `/api/admin/stays/${stayId}/decision`, { decision: 'rejected', reason: '' })).status, 422);
+    const rejRes = await admin.req('POST', `/api/admin/stays/${stayId}/decision`, { decision: 'rejected', reason: 'Add clearer photos' });
+    assert.strictEqual(rejRes.status, 200);
+    assert.strictEqual(rejRes.data.approvalStatus, 'rejected');
+    assert.strictEqual(rejRes.data.rejectionReason, 'Add clearer photos');
+
+    // Host edits rejected stay & resubmits -> pending_review; Admin approves -> approved & live
+    const resubRes = await host1.req('PUT', `/api/host/stays/${stayId}`, {
       ...baseStayPayload,
       title: `Updated Villa ${suffix}`,
       price: 4000,
-      active: true,
+      action: 'submit',
     });
-    assert.strictEqual(stayPut.status, 200);
-    assert.strictEqual(stayPut.data.title, `Updated Villa ${suffix}`);
-    assert.strictEqual(stayPut.data.price, 4000);
-    assert.strictEqual(stayPut.data.active, true);
+    assert.strictEqual(resubRes.status, 200);
+    assert.strictEqual(resubRes.data.approvalStatus, 'pending_review');
 
-    // Monthly stay for 30-night minimum validation
+    const appRes = await admin.req('POST', `/api/admin/stays/${stayId}/decision`, { decision: 'approved' });
+    assert.strictEqual(appRes.status, 200);
+    assert.strictEqual(appRes.data.approvalStatus, 'approved');
+    assert.strictEqual(appRes.data.active, true);
+    assert((await guest1.req('GET', '/api/stays')).data.some((s) => s.id === stayId), 'Approved stay must be visible publicly');
+
+    // Approved stay PATCH toggle still works
+    const stayPatchHide = await host1.req('PATCH', `/api/host/stays/${stayId}`, { active: false });
+    assert.strictEqual(stayPatchHide.status, 200);
+    assert.strictEqual(stayPatchHide.data.active, false);
+    const stayPatchShow = await host1.req('PATCH', `/api/host/stays/${stayId}`, { active: true });
+    assert.strictEqual(stayPatchShow.status, 200);
+    assert.strictEqual(stayPatchShow.data.active, true);
+
+    // Approved property editing uses pendingRevision without hiding the live listing
+    const revPut = await host1.req('PUT', `/api/host/stays/${stayId}`, {
+      ...baseStayPayload,
+      title: `Revised Villa ${suffix}`,
+      price: 4500,
+      action: 'submit',
+    });
+    assert.strictEqual(revPut.status, 200);
+    assert.strictEqual(revPut.data.title, `Updated Villa ${suffix}`, 'Live title must remain unchanged until revision is approved');
+    assert.strictEqual(revPut.data.pendingRevision.status, 'pending_review');
+    assert.strictEqual(revPut.data.pendingRevision.title, `Revised Villa ${suffix}`);
+    const publicDuringRev = (await guest1.req('GET', '/api/stays')).data.find((s) => s.id === stayId);
+    assert(publicDuringRev && publicDuringRev.title === `Updated Villa ${suffix}`, 'Live listing must stay visible during pending revision');
+
+    // Admin rejects revision -> live listing still stays active with original title
+    const rejRev = await admin.req('POST', `/api/admin/stays/${stayId}/decision`, { decision: 'rejected', reason: 'Price too high' });
+    assert.strictEqual(rejRev.status, 200);
+    assert.strictEqual(rejRev.data.pendingRevision.status, 'rejected');
+    assert.strictEqual(rejRev.data.pendingRevision.rejectionReason, 'Price too high');
+    assert.strictEqual(rejRev.data.title, `Updated Villa ${suffix}`);
+
+    // Host fixes & resubmits revision -> Admin approves -> live listing updates (restore price=4000 for downstream loyalty math)
+    const fixRev = await host1.req('PUT', `/api/host/stays/${stayId}`, {
+      ...baseStayPayload,
+      title: `Approved Revised Villa ${suffix}`,
+      price: 4000,
+      action: 'submit',
+    });
+    assert.strictEqual(fixRev.status, 200);
+    const appRev = await admin.req('POST', `/api/admin/stays/${stayId}/decision`, { decision: 'approved' });
+    assert.strictEqual(appRev.status, 200);
+    assert.strictEqual(appRev.data.title, `Approved Revised Villa ${suffix}`);
+    assert.strictEqual(appRev.data.pendingRevision, null);
+    assert.strictEqual((await guest1.req('GET', '/api/stays')).data.find((s) => s.id === stayId).title, `Approved Revised Villa ${suffix}`);
+
+    // Monthly stay (submitted + approved) for 30-night minimum validation
     const monthlyStayCreate = await host1.req('POST', '/api/host/stays', {
       ...baseStayPayload,
       title: `Monthly Flat ${suffix}`,
       category: 'longterm',
       type: 'Apartment',
       price: 25000,
+      action: 'submit',
     });
     assert.strictEqual(monthlyStayCreate.status, 201);
     const monthlyStayId = monthlyStayCreate.data.id;
     created.stays.push(monthlyStayId);
+    assert.strictEqual((await admin.req('POST', `/api/admin/stays/${monthlyStayId}/decision`, { decision: 'approved' })).status, 200);
 
     // 9. Cross-host stay access (404)
     console.log('9. Testing cross-host stay isolation (404)...');

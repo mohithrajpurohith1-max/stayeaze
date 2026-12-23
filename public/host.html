@@ -138,14 +138,15 @@
             </div>
           </fieldset>
 
-          <label class="switch-row"><input type="checkbox" name="active" id="activeIn" checked><span class="switch" aria-hidden="true"></span><span><b>Show to guests</b><small class="muted">Turn off to hide this homestay without deleting it.</small></span></label>
+          <label class="switch-row" id="activeRow"><input type="checkbox" name="active" id="activeIn" checked><span class="switch" aria-hidden="true"></span><span><b>Show to guests</b><small class="muted">Turn off to hide this homestay without deleting it.</small></span></label>
         </div>
 
         <aside class="ed-side">
           <p class="muted small">How guests will see it</p>
           <article class="preview card-pv" id="preview"></article>
           <div class="form-err" id="edErr" hidden></div>
-          <button class="btn accent lg block" type="submit" id="saveBtn">Publish homestay</button>
+          <button class="btn accent lg block" type="submit" id="saveBtn">Submit for review</button>
+          <button class="btn ghost block" type="button" id="draftBtn">Save as draft</button>
           <button class="btn ghost block" type="button" id="cancelEd">Cancel</button>
         </aside>
       </form>

@@ -43,6 +43,7 @@ export function live(handlers, dotEl, intervalMs = 5000) {
   const prevMessages = new Map();
   let prevStaysSig = null;
   let prevOwnersSig = null;
+  let prevStaysJson = null;
 
   const poll = async () => {
     if (stopped || inFlight || document.hidden) return;
@@ -55,6 +56,7 @@ export function live(handlers, dotEl, intervalMs = 5000) {
         if (Array.isArray(data.bookings)) data.bookings.forEach((b) => prevBookings.set(b.id, JSON.stringify(b)));
         if (Array.isArray(data.notifications)) data.notifications.forEach((n) => prevNotes.set(n.id, { updatedAt: n.updatedAt, status: n.status, read: n.read }));
         if (Array.isArray(data.messages)) data.messages.forEach((m) => prevMessages.set(m.id, JSON.stringify(m)));
+        if (Array.isArray(data.stays)) prevStaysJson = JSON.stringify(data.stays);
         if (data.staysSignature !== undefined) prevStaysSig = data.staysSignature;
         if (data.ownersSignature !== undefined) prevOwnersSig = data.ownersSignature;
         initialized = true;
@@ -97,6 +99,14 @@ export function live(handlers, dotEl, intervalMs = 5000) {
             prevMessages.set(m.id, snap);
             handlers.message?.(m);
           }
+        }
+      }
+
+      if (Array.isArray(data.stays)) {
+        const snap = JSON.stringify(data.stays);
+        if (snap !== prevStaysJson) {
+          prevStaysJson = snap;
+          handlers.stays?.(data.stays);
         }
       }
 

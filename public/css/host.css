@@ -78,6 +78,8 @@
 .mystay .body b { font-size: 17px; }
 .mystay .body .sub { color: var(--muted); font-size: 14px; }
 .mystay .body .line { display: flex; justify-content: space-between; align-items: center; margin-top: 8px; font-size: 14.5px; }
+.mystay .rev-note { margin-top: 8px; padding: 8px 10px; border-radius: 10px; background: var(--bg); font-size: 13px; color: var(--ink-2); }
+.mystay .rev-note.bad { background: var(--bad-soft); color: var(--bad); }
 .mystay .acts { display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
 .mystay .acts .btn { flex: 1; }
 .mystay.flash { animation: stayFlash 1.6s var(--ease); }
@@ -156,7 +158,7 @@
 .amen-chip[aria-pressed="true"] { background: var(--deep); border-color: var(--deep); color: #fff; transform: scale(1.03); }
 .amen-chip[aria-pressed="true"] svg { display: block; }
 .amen-add { display: flex; gap: 8px; }
-.amen-add .input { min-height: 40px; padding: 8px 14px; }
+.amen-add .input { min-height: 40px; padding: 8px 14px; min-width: 0; flex: 1; }
 
 .switch-row { display: flex; align-items: center; gap: 14px; padding: 16px 18px; border-radius: 18px; background: var(--bg); cursor: pointer; }
 .switch-row input { position: absolute; opacity: 0; }
@@ -184,4 +186,4 @@
   .ed-side { position: static; }
   .grid4 { grid-template-columns: 1fr 1fr; }
 }
-@media (max-width: 560px) { .grid2 { grid-template-columns: 1fr; } .page-head .btn { width: 100%; } }
+@media (max-width: 560px) { .grid2 { grid-template-columns: 1fr; } .ed-sec { padding: 16px; } .page-head .btn { width: 100%; } }
